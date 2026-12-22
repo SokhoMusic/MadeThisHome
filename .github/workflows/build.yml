@@ -6,13 +6,10 @@ on:
   workflow_dispatch:
 permissions:
   contents: read
-concurrency:
-  group: release-main
-  cancel-in-progress: true
 jobs:
   build:
     if: github.ref == 'refs/heads/main'
-    runs-on: macos-latest
+    runs-on: macos-26-intel
     timeout-minutes: 35
     steps:
       - uses: actions/checkout@v4
@@ -36,6 +33,7 @@ jobs:
           path: dist/
           if-no-files-found: error
   release:
+    concurrency: publish-release
     needs: build
     runs-on: ubuntu-latest
     permissions:
