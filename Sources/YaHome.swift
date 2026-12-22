@@ -1184,15 +1184,7 @@ final class HomeModel: ObservableObject {
     @Published var look = Look.load() {
         didSet {
             ud.set(try? JSONEncoder().encode(look),forKey:"look")
-            CloudPreferences.shared.save()
-            if oldValue.symbols != look.symbols { publishSnapshot() }
-        }
-    }
-    @Published var cloudNote = "Для синхронизации нужна подпись с правами iCloud"
-    @Published var syncCloud = ud.bool(forKey:"cloudSync") {
-        didSet {
-            ud.set(syncCloud,forKey:"cloudSync")
-            if syncCloud { CloudPreferences.shared.start(self) }
+            if oldValue.symbols != look.symbols || oldValue.positions != look.positions { publishSnapshot() }
         }
     }
     @Published var token: String? = Keychain.get() {
@@ -1248,12 +1240,12 @@ final class HomeModel: ObservableObject {
     @Published var barBusy: Bool = udBool("barBusy", true) { didSet { ud.set(barBusy, forKey: "barBusy"); notifyStatus() } }
     @Published var hoverOpen: Bool = udBool("hoverOpen", true) { didSet { ud.set(hoverOpen, forKey: "hoverOpen") } }
     @Published var hoverTiles: Bool = udBool("hoverTiles", true) { didSet { ud.set(hoverTiles, forKey: "hoverTiles") } }
-    @Published var doneSound: Bool = udBool("doneSound", true) { didSet { ud.set(doneSound, forKey: "doneSound"); CloudPreferences.shared.save() } }
-    @Published var showOffline: Bool = udBool("showOffline", true) { didSet { ud.set(showOffline, forKey: "showOffline"); CloudPreferences.shared.save() } }
+    @Published var doneSound: Bool = udBool("doneSound", true) { didSet { ud.set(doneSound, forKey: "doneSound") } }
+    @Published var showOffline: Bool = udBool("showOffline", true) { didSet { ud.set(showOffline, forKey: "showOffline") } }
 
     var badCaps: Set<String> = Set((ud.array(forKey: "badCaps") as? [String]) ?? []) { didSet { ud.set(Array(badCaps), forKey: "badCaps") } }
-    @Published var favs: [String] = (ud.array(forKey: "favs") as? [String]) ?? [] { didSet { publishSnapshot(); ud.set(favs, forKey: "favs"); CloudPreferences.shared.save() } }
-    @Published var roomOrder: [String] = (ud.array(forKey: "roomOrder") as? [String]) ?? [] { didSet { ud.set(roomOrder, forKey: "roomOrder"); CloudPreferences.shared.save() } }
+    @Published var favs: [String] = (ud.array(forKey: "favs") as? [String]) ?? [] { didSet { publishSnapshot(); ud.set(favs, forKey: "favs") } }
+    @Published var roomOrder: [String] = (ud.array(forKey: "roomOrder") as? [String]) ?? [] { didSet { ud.set(roomOrder, forKey: "roomOrder") } }
 
     let server = AuthServer()
     var timer: Timer?
@@ -1295,7 +1287,7 @@ final class HomeModel: ObservableObject {
     }
     @Published var checkingUpdate = false
     @Published var updateMsg: String? = nil
-    @Published var autoUpdateCheck: Bool = udBool("autoUpdateCheck", true) { didSet { ud.set(autoUpdateCheck, forKey: "autoUpdateCheck"); CloudPreferences.shared.save() } }
+    @Published var autoUpdateCheck: Bool = udBool("autoUpdateCheck", true) { didSet { ud.set(autoUpdateCheck, forKey: "autoUpdateCheck") } }
     @Published var lastUpdateCheck: Date? = ud.object(forKey: "lastUpdateCheck") as? Date
 
     static func versionParts(_ v: String) -> [Int] {
@@ -1393,7 +1385,8 @@ final class HomeModel: ObservableObject {
         }
         loadHistory()
         loadMeter()
-        CloudPreferences.shared.start(self)
+        ud.removeObject(forKey:"cloudSync")
+        QuickAccess.defaults.removeObject(forKey:"widget.v2")
         #if os(iOS)
         if token == nil && !UIApplication.shared.isProtectedDataAvailable { return }
         #endif
@@ -1756,6 +1749,10 @@ final class HomeModel: ObservableObject {
 
     // MARK: избранное
 
+    var favScenes: [Scen] {
+        favs.compactMap { key in scenarios.first { "scene:"+$0.id == key } }
+    }
+
     var favDevices: [Dev] {
         var out: [Dev] = []
         let scoped = Set(allDevices.map { $0.id })
@@ -1777,14 +1774,11 @@ final class HomeModel: ObservableObject {
         }
     }
 
-    func moveFav(_ id: String, _ by: Int) {
-        guard let i = favs.firstIndex(of: id) else { return }
-        let j = Swift.max(0, Swift.min(favs.count - 1, i + by))
-        if i == j { return }
-        var f = favs
-        let x = f.remove(at: i)
-        f.insert(x, at: j)
-        favs = f
+    func moveFav(_ id:String,_ by:Int) {
+        let visible = favDevices.map(\.id)
+        guard let i = visible.firstIndex(of:id), visible.indices.contains(i+by),
+              let a = favs.firstIndex(of:id),let b = favs.firstIndex(of:visible[i+by]) else { return }
+        favs.swapAt(a,b)
     }
 
     // MARK: порядок комнат
@@ -1905,6 +1899,9 @@ final class HomeModel: ObservableObject {
     }
 
     func logout() {
+        #if os(macOS)
+        LocalPublisher.shared.disconnect()
+        #endif
         Keychain.set(nil)
         token = nil
         rooms = []
@@ -3879,7 +3876,7 @@ struct Tile: View {
                 }
             }
         }
-        .frame(height:CGFloat(m.look.sizes[d.id] ?? m.look.height))
+        .frame(height:152)
         .animation(.easeInOut(duration:0.32),value:lit)
         .contentShape(Rectangle())
         .draggable("made-home:"+d.id)
@@ -4136,11 +4133,16 @@ struct DevicesPage: View {
                         }.buttonStyle(.plain).focusable(false)
                     }
                 }
-                if m.filter == nil && !m.favDevices.isEmpty {
+                if m.filter == nil && (!m.favDevices.isEmpty || !m.favScenes.isEmpty) {
                     VStack(alignment: .leading, spacing: 10) {
                         HStack(spacing: 6) {
                             Image(systemName: "star.fill").font(.system(size: 15)).foregroundColor(lampYellow)
                             Text("Избранное").font(.system(size: 19, weight: .bold))
+                        }
+                        if !m.favScenes.isEmpty {
+                            LazyVGrid(columns:deviceColumns,spacing:10) {
+                                ForEach(m.favScenes) { scene in SceneCard(m:m,s:scene) }
+                            }
                         }
                         LazyVGrid(columns: deviceColumns, spacing: 10) {
                             ForEach(m.favDevices) { d in
@@ -4162,6 +4164,32 @@ struct DevicesPage: View {
     }
 }
 
+struct SceneCard: View {
+    @ObservedObject var m: HomeModel
+    let s: Scen
+    var body: some View {
+        let key = "scene:"+s.id
+        let done = m.ranScenario == s.id
+        HStack(spacing:2) {
+            Button { m.run(s) } label: {
+                HStack(spacing:7) {
+                    Image(systemName:done ? "checkmark" : "play.fill")
+                        .foregroundStyle(done ? Color.white : purple).font(.caption.bold())
+                        .frame(width:30,height:30).background(done ? purple : purple.opacity(0.13),in:Circle())
+                    Text(s.name).font(.system(size:13,weight:.semibold)).lineLimit(2).multilineTextAlignment(.leading)
+                    Spacer(minLength:0)
+                }.frame(maxHeight:.infinity).contentShape(Rectangle())
+            }
+            Button { m.toggleFav(key) } label: {
+                Image(systemName:m.isFav(key) ? "star.fill" : "star")
+                    .foregroundStyle(m.isFav(key) ? Color.orange : Color.secondary)
+                    .frame(width:36,height:44).contentShape(Rectangle())
+            }.accessibilityLabel(m.isFav(key) ? "Убрать сценарий из избранного" : "Добавить сценарий в избранное")
+        }.buttonStyle(.plain).padding(.leading,10).padding(.trailing,3).frame(height:64)
+            .background(tileBG,in:RoundedRectangle(cornerRadius:18))
+    }
+}
+
 struct ScenariosPage: View {
     @ObservedObject var m: HomeModel
     let cols = [GridItem(.flexible(), spacing: 10), GridItem(.flexible(), spacing: 10)]
@@ -4174,23 +4202,7 @@ struct ScenariosPage: View {
                     .frame(maxWidth: .infinity).padding(40)
             } else {
                 LazyVGrid(columns: cols, spacing: 10) {
-                    ForEach(m.scenarios) { s in
-                        let done = m.ranScenario == s.id
-                        Button(action: { m.run(s) }) {
-                            HStack(spacing: 10) {
-                                ZStack {
-                                    Circle().fill(done ? purple : purple.opacity(0.15)).frame(width: 36, height: 36)
-                                    Image(systemName: done ? "checkmark" : "play.fill").font(.system(size: 13, weight: .bold))
-                                        .foregroundColor(done ? Color.white : purple)
-                                }
-                                Text(s.name).font(.system(size: 14, weight: .semibold)).lineLimit(2).multilineTextAlignment(.leading)
-                                Spacer(minLength: 0)
-                            }
-                            .padding(12)
-                            .frame(height: 64)
-                            .background(RoundedRectangle(cornerRadius: 18, style: .continuous).fill(tileBG))
-                        }.buttonStyle(.plain).focusable(false)
-                    }
+                    ForEach(m.scenarios) { s in SceneCard(m:m,s:s) }
                 }
                 .padding(16)
             }
@@ -5804,9 +5816,17 @@ struct SettingsView: View {
                     SectionTitle(text: "Избранное", symbol: "star")
                     VStack(alignment: .leading, spacing: 0) {
                         let fl = m.favDevices
-                        if fl.isEmpty {
-                            Text("Нажмите ☆ в карточке устройства или правой кнопкой по плитке → «Добавить в избранное». Избранное появится первым на главном экране.")
+                        if fl.isEmpty && m.favScenes.isEmpty {
+                            Text("Нажмите ☆ рядом со сценарием или в карточке устройства. Они появятся на главном экране и в виджете «Избранное».")
                                 .font(.system(size: 12)).foregroundColor(.secondary).fixedSize(horizontal: false, vertical: true)
+                        }
+                        ForEach(m.favScenes) { scene in
+                            HStack {
+                                Image(systemName:"play.fill").foregroundStyle(purple)
+                                Text(scene.name).font(.subheadline)
+                                Spacer()
+                                Button { m.toggleFav("scene:"+scene.id) } label: { Image(systemName:"xmark.circle.fill") }.buttonStyle(.plain)
+                            }.padding(.vertical,6)
                         }
                         ForEach(Array(fl.enumerated()), id: \.element.id) { i, d in
                             HStack(spacing: 10) {
@@ -6168,6 +6188,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     var outSince: Date?
     func application(_ application: NSApplication, open urls: [URL]) {
         guard let url = urls.first else { return }
+        if url.scheme == "madethishome",url.host == "connect-widget" {
+            LocalPublisher.shared.confirm(url)
+            return
+        }
         DispatchQueue.main.async {
             self.show(byHover: false)
             self.model.route(url)
@@ -6181,6 +6205,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     func applicationDidFinishLaunching(_ n: Notification) {
         DesktopTools.shared.setup(model)
+        IconChoice.restore()
+        LocalPublisher.shared.start()
 
         item = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
         item.button?.imagePosition = .imageLeft

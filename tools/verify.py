@@ -32,7 +32,7 @@ for phone in [True,False]:
         if phone:
             assert info['NSSupportsLiveActivities']
             assert info['NSLocationAlwaysAndWhenInUseUsageDescription']
-            assert 'Midnight' in info['CFBundleIcons']['CFBundleAlternateIcons']
+            assert set(info['CFBundleIcons']['CFBundleAlternateIcons']) >= {'Midnight','Violet','Cream'}
         else:
             assert info['SUPublicEDKey']==Path('Desktop/public.txt').read_text().strip()
             assert info['SUFeedURL']=='https://raw.githubusercontent.com/SokhoMusic/MadeThisHome/main/appcast.xml'

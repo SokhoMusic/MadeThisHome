@@ -26,6 +26,29 @@ extension HomeModel {
         }
     }
 
+    func widgetReadings() -> Readings {
+        let now = Date()
+        let sensors = allDevices.filter { !$0.isKettle && ["sensor","climate","other"].contains($0.cat) }
+        func average(_ type:String) -> Double? {
+            Comfort.mean(sensors.filter(\.online).flatMap { d in
+                d.props.filter { $0.instance == type && ($0.updated == 0 || now.timeIntervalSince1970-$0.updated < 3600) }.map(\.value)
+            })
+        }
+        var groups = Array(repeating:[Double](),count:24)
+        let end = now.timeIntervalSince1970
+        for sensor in sensors {
+            for pair in (history[sensor.id+"|temperature"] ?? []).reversed() {
+                let elapsed = end - pair[0]
+                if elapsed >= 86400 { break }
+                if elapsed >= 0 { groups[23-Int(elapsed/3600)].append(pair[1]) }
+            }
+        }
+        let costs = meter.days[MeterBook.day(now)] ?? [:]
+        let amounts = allDevices.compactMap { costs[$0.id]?.kWh }
+        return Readings(temperature:average("temperature"),humidity:average("humidity"),co2:average("co2_level"),
+                        energy:amounts.isEmpty ? nil : amounts.reduce(0,+),hourly:groups.map(Comfort.mean))
+    }
+
     func publishSnapshot() {
         #if os(macOS)
         DesktopTools.shared.index()
@@ -34,21 +57,25 @@ extension HomeModel {
         let active = token == nil ? [] : busyDevices
         Task { @MainActor in LiveMonitor.refresh(active) }
         #endif
-        let favorites = favDevices
-        let ordered = favorites + allDevices.filter { !favs.contains($0.id) }
-        var tiles: [HomeTile] = token == nil ? [] : ordered.map { d in
+        let order = scopedRooms.flatMap { r in sortedIDs(r.devices.map(\.id),room:r.id) }
+        let byID = Dictionary(allDevices.map { ($0.id,$0) },uniquingKeysWith:{ a,_ in a })
+        var tiles:[HomeTile] = token == nil ? [] : order.compactMap { byID[$0] }.map { d in
             let action = d.on != nil && ["light","socket","switch"].contains(d.cat)
             let detail = tileBits(d).prefix(2).map(\.text).joined(separator:" · ")
+            let text = detail.isEmpty ? (d.on == true ? "Включено" : "Выключено") : detail
             return HomeTile(id:d.id,title:d.name,symbol:look.symbols[d.id] ?? d.symbol,
-                            value:detail.isEmpty ? (d.on == true ? "Включено" : "Выключено") : detail,
-                            lit:d.online && d.on == true,actionable:action)
+                            value:d.online ? text : "Не в сети",lit:d.online && d.on == true,
+                            actionable:action,online:d.online,favorite:favs.contains(d.id))
         }
         if token != nil {
-            tiles += scenarios.map { HomeTile(id:"scene:"+$0.id,title:$0.name,symbol:"play.fill",value:"Запустить",lit:false,actionable:true,scene:true) }
+            tiles += scenarios.map { s in
+                HomeTile(id:"scene:"+s.id,title:s.name,symbol:"play.fill",value:"Запустить",lit:false,actionable:true,scene:true,favorite:favs.contains("scene:"+s.id))
+            }
         }
         let previous = HomeSnapshot.read()
-        if previous?.tiles == tiles && (previous?.date.timeIntervalSinceNow ?? -901) > -900 { return }
-        HomeSnapshot.write(tiles)
+        let stats = token == nil ? Readings() : widgetReadings()
+        if previous?.tiles == tiles && previous?.readings == stats && (previous?.date.timeIntervalSinceNow ?? -901) > -900 { return }
+        HomeSnapshot.write(tiles,readings:stats)
         if previous?.tiles.map(\.id) != tiles.map(\.id) { HomeShortcuts.updateAppShortcutParameters() }
         #if os(iOS)
         if #available(iOS 18.0,*) { ControlCenter.shared.reloadAllControls() }

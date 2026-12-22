@@ -13,10 +13,8 @@ struct Look: Codable, Equatable {
     var theme = "Системная"
     var glass = true
     var haptics = true
-    var height: Double = 152
     var symbols = [String:String]()
     var colors = [String:Int]()
-    var sizes = [String:Double]()
     var positions = [String:[String]]()
     var tariff = 0.0
     var scheme: ColorScheme? {
@@ -36,63 +34,6 @@ struct Look: Codable, Equatable {
     func color(_ id:String) -> Color? {
         guard let n = colors[id],Self.palette.indices.contains(n) else { return nil }
         return Self.palette[n]
-    }
-}
-
-final class CloudPreferences {
-    static let shared = CloudPreferences()
-    weak var model: HomeModel?
-    lazy var cloud = NSUbiquitousKeyValueStore.default
-    var supported:Bool {
-        #if os(macOS)
-        guard let task = SecTaskCreateFromSelf(nil) else { return false }
-        return SecTaskCopyValueForEntitlement(task,"com.apple.developer.ubiquity-kvstore-identifier" as CFString,nil) != nil
-        #else
-        return true
-        #endif
-    }
-    let key = "home.preferences.v1"
-    var importing = false
-    var observer: NSObjectProtocol?
-    struct Snapshot: Codable,Equatable {
-        var look: Look
-        var favorites, rooms: [String]
-        var offline, sound, updates: Bool
-    }
-    func start(_ m:HomeModel) {
-        model = m
-        guard supported else {
-            m.cloudNote = "Для iCloud подпишите Mac-приложение с правом Key-Value Storage."
-            return
-        }
-        guard m.syncCloud else { return }
-        if observer == nil {
-            observer = NotificationCenter.default.addObserver(forName:NSUbiquitousKeyValueStore.didChangeExternallyNotification,object:cloud,queue:.main) { [weak self] _ in self?.receive() }
-        }
-        _ = cloud.synchronize()
-        if cloud.data(forKey:key) != nil { receive() }
-        else { save() }
-    }
-    func save() {
-        guard let m = model,m.syncCloud,supported,!importing else { return }
-        let snap = Snapshot(look:m.look,favorites:m.favs,rooms:m.roomOrder,offline:m.showOffline,sound:m.doneSound,updates:m.autoUpdateCheck)
-        guard let data = try? JSONEncoder().encode(snap),data.count < 900000 else { m.cloudNote = "Настройки превышают лимит iCloud";return }
-        cloud.set(data,forKey:key)
-        m.cloudNote = cloud.synchronize() ? "Синхронизация запрошена" : "Проверьте iCloud и права подписи"
-    }
-    func receive() {
-        guard let m = model,m.syncCloud,let data = cloud.data(forKey:key),
-              let snap = try? JSONDecoder().decode(Snapshot.self,from:data) else { return }
-        importing = true
-        defer { importing = false }
-        m.look = snap.look
-        m.favs = snap.favorites
-        m.roomOrder = snap.rooms
-        m.rooms = m.ordered(m.rooms)
-        m.showOffline = snap.offline
-        m.doneSound = snap.sound
-        m.autoUpdateCheck = snap.updates
-        m.cloudNote = "Получены настройки из iCloud"
     }
 }
 
@@ -138,12 +79,6 @@ struct StyleMenu: View {
             ForEach(Look.names.indices,id:\.self) { i in
                 Button(Look.names[i]) { model.look.colors[id] = i }
             }
-        }
-        Menu("Размер плитки") {
-            Button("Общий размер") { model.look.sizes[id] = nil }
-            Button("Компактная") { model.look.sizes[id] = 138 }
-            Button("Обычная") { model.look.sizes[id] = 152 }
-            Button("Крупная") { model.look.sizes[id] = 192 }
         }
     }
 }
@@ -211,7 +146,7 @@ struct RoomPhoto: ViewModifier {
 
 struct Extras: View {
     @ObservedObject var m:HomeModel
-    @State var problem = ""
+
     var body: some View {
         VStack(alignment:.leading,spacing:12) {
             Label("Оформление",systemImage:"paintpalette.fill").font(.headline)
@@ -219,42 +154,83 @@ struct Extras: View {
                 ForEach(["Системная","Светлая","Тёмная","OLED"],id:\.self) { Text($0) }
             }
             Toggle("Liquid Glass",isOn:$m.look.glass)
-            HStack {
-                Text("Высота плиток")
-                Slider(value:$m.look.height,in:138...200,step:2)
-                Text("\(Int(m.look.height))").monospacedDigit()
-            }
-            Text("Удерживайте плитку для выбора значка, цвета и размера. Перетащите её на другую плитку в той же комнате или в избранном.").font(.caption).foregroundStyle(.secondary)
+            Text("Удерживайте плитку для выбора значка и цвета. Перетащите её на другую плитку в той же комнате или в избранном.").font(.caption).foregroundStyle(.secondary)
             #if os(iOS)
             Toggle("Тактильный отклик",isOn:$m.look.haptics)
-            if UIApplication.shared.supportsAlternateIcons {
-                HStack {
-                    Text("Иконка")
-                    Spacer()
-                    Button("Сирень") { icon(nil) }
-                    Button("Полночь") { icon("Midnight") }
-                }
-            }
-            if !problem.isEmpty { Text(problem).font(.caption) }
             Divider()
             AwaySettings(model:m)
             #else
             DesktopSettings(model:m)
             #endif
             Divider()
-            Toggle("Синхронизация через iCloud",isOn:$m.syncCloud)
-            Text(m.syncCloud ? m.cloudNote : "Избранное, оформление, тариф, порядок комнат и плиток. Фото, адрес и история остаются на устройстве.").font(.caption).foregroundStyle(.secondary)
+            IconChoice()
+            Divider()
             DisclosureGroup("Виджеты и команды") {
-                Text(HomeSnapshot.store == nil ? "Для виджета добавьте App Group в подпись приложения и расширения." : (QuickAccess.sharedToken() == nil ? "Для кнопок нужен общий доступ к связке ключей." : "Общий доступ настроен. Выберите объекты в меню изменения виджета."))
+                #if os(macOS)
+                if HomeSnapshot.store == nil { ReceiverSettings() }
+                else { Text("Общая группа подключена.") }
+                #else
+                Text(HomeSnapshot.store == nil ? "Для виджета добавьте App Group в подпись приложения и расширения." : (QuickAccess.sharedToken() == nil ? "Для кнопок нужен общий доступ к связке ключей." : "Общий доступ настроен. Выберите режим в настройках виджета."))
+                #endif
                 Text("В «Командах» добавьте «Управлять домом», выберите объект и действие. Название команды станет фразой для Siri.")
             }.font(.caption)
         }.toggleStyle(.switch).card()
     }
+}
+
+struct IconChoice: View {
+    static let variants = ["Icon","Midnight","Violet","Cream"]
+    static let labels = ["Бирюза","Ночь","Ирис","Крем"]
+    @State private var problem = ""
     #if os(iOS)
-    func icon(_ name:String?) {
-        UIApplication.shared.setAlternateIconName(name) { error in
-            DispatchQueue.main.async { problem = error?.localizedDescription ?? "" }
+    @State private var chosen = UIApplication.shared.alternateIconName ?? "Icon"
+    #else
+    @AppStorage("desktopIcon") private var chosen = "Icon"
+    static func restore() {
+        let key = ud.string(forKey:"desktopIcon") ?? "Icon"
+        if let file = Bundle.main.url(forResource:key,withExtension:"png",subdirectory:"Media"), let image = NSImage(contentsOf:file) {
+            NSApp.applicationIconImage = image
         }
     }
     #endif
+    func select(_ key:String) {
+        #if os(iOS)
+        guard UIApplication.shared.supportsAlternateIcons else { problem = "Смена значка недоступна на этом устройстве"; return }
+        UIApplication.shared.setAlternateIconName(key == "Icon" ? nil : key) { error in
+            DispatchQueue.main.async {
+                problem = error?.localizedDescription ?? ""
+                chosen = UIApplication.shared.alternateIconName ?? "Icon"
+            }
+        }
+        #else
+        chosen = key
+        Self.restore()
+        #endif
+    }
+    var body: some View {
+        VStack(alignment:.leading,spacing:10) {
+            Text("Иконка приложения").font(.headline)
+            HStack(spacing:6) {
+                ForEach(Self.variants.indices,id:\.self) { i in
+                    let key = Self.variants[i]
+                    Button { select(key) } label: {
+                        VStack(spacing:6) {
+                            if let url = Bundle.main.url(forResource:key,withExtension:"png",subdirectory:"Media"),
+                               let icon = NSImage(contentsOfFile:url.path) {
+                                #if os(macOS)
+                                let art = Image(nsImage:icon)
+                                #else
+                                let art = Image(uiImage:icon)
+                                #endif
+                                art.resizable().frame(width:48,height:48).clipShape(RoundedRectangle(cornerRadius:12))
+                                    .padding(3).overlay(RoundedRectangle(cornerRadius:15).stroke(chosen == key ? purple : .clear,lineWidth:2))
+                            }
+                            Text(Self.labels[i]).font(.caption).lineLimit(1)
+                        }.frame(maxWidth:.infinity)
+                    }.buttonStyle(.plain)
+                }
+            }
+            if !problem.isEmpty { Text(problem).foregroundStyle(.secondary).font(.caption) }
+        }
+    }
 }

@@ -20,6 +20,8 @@ jobs:
           echo "$RUNNER_TEMP/xcodegen/bin" >> "$GITHUB_PATH"
       - name: Check energy and comfort calculations
         run: cat Apple/Metrics.swift tools/metrics_test.swift > "$RUNNER_TEMP/metrics.swift" && swift "$RUNNER_TEMP/metrics.swift"
+      - name: Check widget pages and mixed favourites
+        run: cat Apple/Board.swift tools/board_test.swift > "$RUNNER_TEMP/board.swift" && swift "$RUNNER_TEMP/board.swift"
       - run: bash tools/build.sh
         env:
           HOME_TEST: ${{ github.ref != 'refs/heads/main' }}

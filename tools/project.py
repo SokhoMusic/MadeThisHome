@@ -31,7 +31,7 @@ for platform, app, group in [('iOS','Phone',os.getenv('IOS_GROUP') or 'group.hom
             settings.update(SKIP_INSTALL='YES',APPLICATION_EXTENSION_API_ONLY='YES')
             if not mobile: ent['com.apple.security.app-sandbox'] = True
             deps = []
-            src = ['Widget','Apple/Shared.swift','Apple/Actions.swift']
+            src = ['Widget','Apple/Shared.swift','Apple/Board.swift','Apple/Actions.swift','Apple/MacBridge.swift']
             settings['SWIFT_ACTIVE_COMPILATION_CONDITIONS']='$(inherited) HOME_EXTENSION'
             if not mobile: ent['com.apple.security.network.client'] = True
         else:
@@ -43,7 +43,7 @@ for platform, app, group in [('iOS','Phone',os.getenv('IOS_GROUP') or 'group.hom
                 props.update(NSSupportsLiveActivities=True,
                     NSLocationWhenInUseUsageDescription='Определить выбранное вами место для выключения света при выходе.',
                     NSLocationAlwaysAndWhenInUseUsageDescription='Выключать выбранные лампы при выходе из зоны дома, даже когда приложение закрыто.')
-                settings.update(ASSETCATALOG_COMPILER_APPICON_NAME='AppIcon',ASSETCATALOG_COMPILER_ALTERNATE_APPICON_NAMES='Midnight')
+                settings.update(ASSETCATALOG_COMPILER_APPICON_NAME='AppIcon',ASSETCATALOG_COMPILER_ALTERNATE_APPICON_NAMES='Midnight Violet Cream')
                 props.update(UILaunchScreen={},UISupportedInterfaceOrientations=['UIInterfaceOrientationPortrait'],
                     UIApplicationSceneManifest=dict(UIApplicationSupportsMultipleScenes=False))
             else:
@@ -57,7 +57,7 @@ for platform, app, group in [('iOS','Phone',os.getenv('IOS_GROUP') or 'group.hom
                 deps.append({'framework':'build/sparkle/Sparkle.framework','embed':True})
                 settings.update(LD_RUNPATH_SEARCH_PATHS='$(inherited) @executable_path/../Frameworks')
         if not widget:
-            ent['com.apple.developer.ubiquity-kvstore-identifier']='$(TeamIdentifierPrefix)home.madethis.phone'
+            src.extend([{'path':'Media','type':'folder','buildPhase':'resources'}])
         if ent:
             settings['CODE_SIGN_ENTITLEMENTS']=f'build/{name}.entitlements'
             Path(settings['CODE_SIGN_ENTITLEMENTS']).write_bytes(plistlib.dumps(ent))
@@ -74,7 +74,8 @@ info=dict(version=1,author='xcode')
 shutil.copy('Media/Icon.png',icons)
 Path('project.json').write_text(json.dumps(project,indent=2))
 
-alt = catalog/'Midnight.appiconset'
-alt.mkdir(exist_ok=True)
-shutil.copy(icons/'Contents.json',alt)
-shutil.copy('Media/Midnight.png',alt/'Icon.png')
+for variant in ['Midnight','Violet','Cream']:
+    alt = catalog/(variant+'.appiconset')
+    alt.mkdir(exist_ok=True)
+    shutil.copy(icons/'Contents.json',alt)
+    shutil.copy('Media/'+variant+'.png',alt/'Icon.png')
