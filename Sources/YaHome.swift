@@ -2773,10 +2773,11 @@ struct DevImage: View {
         ZStack {
             if let k = d.iconKey, let img = loadIcon(k) {
 #if os(macOS)
-                Image(nsImage: img).resizable().interpolation(.high).aspectRatio(contentMode: .fit)
+                let icon = Image(nsImage: img)
 #else
-                Image(uiImage: img).resizable().interpolation(.high).aspectRatio(contentMode: .fit)
+                let icon = Image(uiImage: img)
 #endif
+                icon.resizable().interpolation(.high).aspectRatio(contentMode: .fit)
                     .saturation(gray ? 0 : 1.2)
                     .shadow(color: Color.black.opacity(0.10), radius: Swift.max(1.5, size * 0.045), x: 0, y: size * 0.035)
             } else if let k = d.iconKey, VP.supports(k) {
