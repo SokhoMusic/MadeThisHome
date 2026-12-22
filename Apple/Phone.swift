@@ -12,7 +12,10 @@ struct Phone: App {
             RootView(m: model, onQuit: {})
                 .onOpenURL { model.route($0) }
                 .onChange(of: phase, initial: true) { _, value in
-                    if value == .active { model.opened() }
+                    if value == .active {
+                        if model.token == nil,let stored = Keychain.get() { model.token = stored }
+                        model.opened()
+                    }
                     if value == .background {
                         model.isOpen = false
                         model.persistMeter()
@@ -171,11 +174,18 @@ final class Departure: NSObject, CLLocationManagerDelegate, ObservableObject {
         let task = UIApplication.shared.beginBackgroundTask(withName:"Lights off")
         Task { @MainActor in
             defer { if task != .invalid { UIApplication.shared.endBackgroundTask(task) } }
-            var count = 0
-            for id in ids {
-                guard ud.stringArray(forKey:"exitLights")?.contains(id) == true else { break }
-                do { try await QuickAccess.run(id,power:false); count += 1 } catch { continue }
+            let count = await withTaskGroup(of:Int.self,returning:Int.self) { group in
+                for id in ids {
+                    group.addTask {
+                        guard ud.stringArray(forKey:"exitLights")?.contains(id) == true else { return 0 }
+                        do { try await QuickAccess.run(id,power:false); return 1 } catch { return 0 }
+                    }
+                }
+                var total = 0
+                for await result in group { total += result }
+                return total
             }
+            guard ud.stringArray(forKey:"exitLights") == ids else { return }
             self.note = "Последний выход · выключено \(count) из \(ids.count)"
         }
     }

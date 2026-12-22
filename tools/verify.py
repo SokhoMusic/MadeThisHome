@@ -28,3 +28,11 @@ for phone in [True,False]:
         else:
             assert app+'Resources/AppIcon.icns' in z.namelist()
             assert any(n.endswith('/Versions/B/Sparkle') for n in z.namelist())
+        assert info.get('HomeGroup')
+        if phone:
+            assert info['NSSupportsLiveActivities']
+            assert info['NSLocationAlwaysAndWhenInUseUsageDescription']
+            assert 'Midnight' in info['CFBundleIcons']['CFBundleAlternateIcons']
+        else:
+            assert info['SUPublicEDKey']==Path('Desktop/public.txt').read_text().strip()
+            assert info['SUFeedURL']=='https://raw.githubusercontent.com/SokhoMusic/MadeThisHome/main/appcast.xml'

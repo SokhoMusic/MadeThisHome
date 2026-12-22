@@ -21,7 +21,7 @@ runbuild() {
   local opt="-O"
   if [ "${HOME_TEST:-}" = true ]; then opt="-Onone"; fi
   xcodebuild -project MadeThisHome.xcodeproj -scheme "$1" -configuration Release -destination "generic/platform=$2" \
-    -derivedDataPath "$PWD/build/Derived$1" CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO ONLY_ACTIVE_ARCH=NO SWIFT_OPTIMIZATION_LEVEL="$opt" build
+    -derivedDataPath "$PWD/build/Derived$1" ENABLE_DEBUG_DYLIB=NO CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO ONLY_ACTIVE_ARCH=NO SWIFT_OPTIMIZATION_LEVEL="$opt" build
 }
 work=$(mktemp -d)
 products="$PWD/build/DerivedPhone/Build/Products"

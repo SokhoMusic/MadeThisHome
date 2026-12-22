@@ -91,11 +91,13 @@ enum QuickAccess {
                   let caps = (row["capabilities"] ?? row["actions"]) as? [[String:Any]],
                   let state = caps.first?["state"] as? [String:Any],let status = state["action_result"] as? [String:Any],
                   status["status"] as? String == "DONE" else { throw QuickError.rejected }
+            await MainActor.run {
             var tiles = catalog
             if let i = tiles.firstIndex(where: { $0.id == id }) {
                 tiles[i].lit = on
                 tiles[i].value = on ? "Включено" : "Выключено"
                 HomeSnapshot.write(tiles)
+            }
             }
         }
         WidgetCenter.shared.reloadAllTimelines()

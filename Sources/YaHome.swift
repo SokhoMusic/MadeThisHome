@@ -6,6 +6,7 @@ import AudioToolbox
 typealias NSImage = UIImage
 #endif
 import SwiftUI
+import WidgetKit
 import Network
 import Security
 
@@ -1202,6 +1203,7 @@ final class HomeModel: ObservableObject {
                 Departure.shared.stop()
                 #endif
                 HomeSnapshot.write([])
+                WidgetCenter.shared.reloadAllTimelines()
             }
         }
     }
@@ -1392,8 +1394,11 @@ final class HomeModel: ObservableObject {
         loadHistory()
         loadMeter()
         CloudPreferences.shared.start(self)
-        QuickAccess.share(token)
-        if token == nil { publishSnapshot() }
+        #if os(iOS)
+        if token == nil && !UIApplication.shared.isProtectedDataAvailable { return }
+        #endif
+        if let token { QuickAccess.share(token) }
+        else { publishSnapshot() }
     }
 
     // MARK: история показаний датчиков (копится, пока работает виджет)
@@ -1939,11 +1944,12 @@ final class HomeModel: ObservableObject {
     }
 
     func refresh() {
-        guard token != nil, !loading else { return }
+        guard let session = token, !loading else { return }
         loading = true
         api("GET", "/user/info", nil) { [weak self] code, json in
             guard let s = self else { return }
             s.loading = false
+            guard session == s.token else { return }
             if code == 401 || code == 403 {
                 Keychain.set(nil)
                 s.token = nil
