@@ -1,9 +1,9 @@
 <?xml version="1.0" encoding="utf-8"?>
 <rss version="2.0" xmlns:sparkle="http://www.andymatuschak.org/xml-namespaces/sparkle">
 <channel><title>Made This Home</title><item>
-<title>Made This Home 2.5.2</title>
-<sparkle:version>2.5.2</sparkle:version>
-<sparkle:shortVersionString>2.5.2</sparkle:shortVersionString>
+<title>Made This Home 2.6.1</title>
+<sparkle:version>2.6.1</sparkle:version>
+<sparkle:shortVersionString>2.6.1</sparkle:shortVersionString>
 <sparkle:minimumSystemVersion>14.0</sparkle:minimumSystemVersion>
-<enclosure url="https://github.com/SokhoMusic/MadeThisHome/releases/download/v2.5.2/MadeThisHome-Mac.zip" sparkle:edSignature="2ieHnyDduJyCHuV2AZjP2qQ107ycyXkNQLSmwCwi3pdF7A+sDox3pF2RpN2HMcr7wFU/6mrKAvKrv3l8XJtYAg==" length="7208076" type="application/octet-stream"/>
+<enclosure url="https://github.com/SokhoMusic/MadeThisHome/releases/download/v2.6.1/MadeThisHome-Mac.zip" sparkle:edSignature="HDET7AnsVKUR1s8+fPnhW99Ht5gpOz6tPgVOuIGQIYbD+fqKt2ZbpGojoXoc3EjE5vEzFKJSCz0gGtLf3f3HAg==" length="9198026" type="application/octet-stream"/>
 </item></channel></rss>
