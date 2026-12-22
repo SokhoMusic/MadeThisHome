@@ -15,7 +15,6 @@ import Security
 // Работает через открытый API: https://api.iot.yandex.net/v1.0
 
 let appVersion = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "2.0.0"
-let appAuthor = "Lenar Abdrakhmanov"
 // Публичный ID OAuth-приложения автора (не секрет). Свой ID можно задать без пересборки:
 //   defaults write home.madethis.app clientID "ВАШ_ID"
 let defaultClientID = "38251f0a02ca44a0b84cd3494b462174"
@@ -5551,7 +5550,7 @@ struct SettingsView: View {
                         HStack {
                             VStack(alignment: .leading, spacing: 2) {
                                 Text("Made This Home · версия " + appVersion).font(.system(size: 15, weight: .bold))
-                                Text("Основа YaHome · " + appAuthor).font(.system(size: 11)).foregroundColor(.secondary)
+                                Text("Made by Artem Sokolov").font(.system(size: 11)).foregroundColor(.secondary)
                                 Text(m.lastUpdateCheck.map { "Проверено " + HomeModel.agoText($0) } ?? "Ещё не проверяли")
                                     .font(.system(size: 11)).foregroundColor(.secondary)
                             }
