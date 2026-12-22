@@ -5,6 +5,7 @@ build = Path('build')
 build.mkdir(exist_ok=True)
 version = Path('VERSION').read_text().strip()
 assert re.fullmatch(r'\d+\.\d+\.\d+',version)
+variants = sorted(f.stem for f in Path("Media").glob("*.png") if f.stem != "Icon")
 public = Path('Desktop/public.txt').read_text().strip()
 oauth = Path("YandexClientID.txt")
 client_id = oauth.read_text().strip() if oauth.is_file() else ""
@@ -31,7 +32,7 @@ for platform, app in [('iOS','Phone'),('macOS','Desktop')]:
         props.update(
             NSLocationWhenInUseUsageDescription='Для погоды, фона и времени восхода и заката отправим округлённые координаты в Open-Meteo. При настройке выключения света запомним зону дома.',
             NSLocationAlwaysAndWhenInUseUsageDescription='Выключать выбранные лампы при выходе из зоны дома, даже когда приложение закрыто.')
-        settings.update(ASSETCATALOG_COMPILER_APPICON_NAME='AppIcon',ASSETCATALOG_COMPILER_ALTERNATE_APPICON_NAMES='Midnight Violet Cream')
+        settings.update(ASSETCATALOG_COMPILER_APPICON_NAME='AppIcon',ASSETCATALOG_COMPILER_ALTERNATE_APPICON_NAMES=' '.join(variants))
         props.update(UILaunchScreen={},UISupportedInterfaceOrientations=['UIInterfaceOrientationPortrait'],
             UIApplicationSceneManifest=dict(UIApplicationSupportsMultipleScenes=False))
     else:
@@ -59,7 +60,7 @@ info=dict(version=1,author='xcode')
 shutil.copy('Media/Icon.png',icons)
 Path('project.json').write_text(json.dumps(project,indent=2))
 
-for variant in ['Midnight','Violet','Cream']:
+for variant in variants:
     alt = catalog/(variant+'.appiconset')
     alt.mkdir(exist_ok=True)
     shutil.copy(icons/'Contents.json',alt)

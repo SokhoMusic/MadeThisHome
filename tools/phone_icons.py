@@ -5,7 +5,7 @@ app = Path(sys.argv[1])
 path = app / 'Info.plist'
 info = plistlib.loads(path.read_bytes())
 icons = info['CFBundleIcons']['CFBundleAlternateIcons']
-for key in ('Midnight','Violet','Cream'):
+for key in icons:
     name = key+'60x60'
     for scale in (2,3):
         subprocess.run(['sips','-Z',str(60*scale),'Media/'+key+'.png','--out',

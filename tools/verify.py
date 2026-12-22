@@ -22,8 +22,8 @@ for phone in [True,False]:
             else: assert magic in (0xcffaedfe,0xcafebabe,0xcafebabf),target
         print(target,version,z.getinfo(target).file_size)
         art = app + ('' if phone else 'Resources/') + 'Media/'
-        variants = ['Icon','Midnight','Violet','Cream']
-        assert len({z.read(art+key+'.png') for key in variants}) == 4
+        variants = ['Icon']+sorted(f.stem for f in Path('Media').glob('*.png') if f.stem!='Icon')
+        assert len({z.read(art+key+'.png') for key in variants}) == len(variants) == 18
         if phone:
             icons = info['CFBundleIcons']['CFBundleAlternateIcons']
             for key in variants[1:]:
@@ -39,7 +39,7 @@ for phone in [True,False]:
             assert any(n.endswith('/Versions/B/Sparkle') for n in z.namelist())
         if phone:
             assert info['NSLocationAlwaysAndWhenInUseUsageDescription']
-            assert set(info['CFBundleIcons']['CFBundleAlternateIcons']) >= {'Midnight','Violet','Cream'}
+            assert set(info['CFBundleIcons']['CFBundleAlternateIcons']) == set(variants[1:])
         else:
             assert info['SUPublicEDKey']==Path('Desktop/public.txt').read_text().strip()
             assert info['SUFeedURL']=='https://raw.githubusercontent.com/SokhoMusic/MadeThisHome/main/appcast.xml'

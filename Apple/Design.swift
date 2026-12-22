@@ -173,20 +173,39 @@ struct Extras: View {
 }
 
 struct IconChoice: View {
-    static let variants = ["Icon","Midnight","Violet","Cream"]
-    static let labels = ["Бирюза","Ночь","Ирис","Крем"]
+    static let variants = ["Icon", "Violet", "Grape", "Rose", "Coral", "Ruby", "Sunset", "Amber", "Cream", "Lime", "Forest", "Mint", "Lagoon", "Sky", "Ocean", "Indigo", "Midnight", "Graphite"]
+    static let labels = ["Сирень", "Ирис", "Слива", "Роза", "Коралл", "Рубин", "Апельсин", "Янтарь", "Песок", "Лайм", "Лес", "Мята", "Бирюза", "Небо", "Океан", "Индиго", "Ночь", "Графит"]
     @State private var problem = ""
     #if os(iOS)
     @State private var chosen = UIApplication.shared.alternateIconName ?? "Icon"
     #else
     @AppStorage("desktopIcon") private var chosen = "Icon"
     @AppStorage("desktopIconProblem") private var finderIssue = false
+    @State private var picked = Color(red:0.71,green:0.58,blue:0.87)
+    static func storedColor() -> Color {
+        let rgb = ud.object(forKey:"desktopTint") as? Int ?? 0xB695DF
+        return Color(red:Double((rgb>>16)&255)/255,green:Double((rgb>>8)&255)/255,blue:Double(rgb&255)/255)
+    }
+    func applyTint() {
+        guard let c = NSColor(picked).usingColorSpace(.sRGB) else { return }
+        func byte(_ f:CGFloat) -> Int { Int((min(1,max(0,f))*255).rounded()) }
+        let rgb = byte(c.redComponent)*65536 + byte(c.greenComponent)*256 + byte(c.blueComponent)
+        if Self.restore("Custom",rgb:rgb) {
+            ud.set(rgb,forKey:"desktopTint")
+            chosen = "Custom"
+        }
+    }
     @discardableResult
-    static func restore(_ selection:String? = nil) -> Bool {
+    static func restore(_ selection:String? = nil,rgb:Int? = nil) -> Bool {
         let key = selection ?? ud.string(forKey:"desktopIcon") ?? "Icon"
-        guard variants.contains(key), let file = Bundle.main.url(forResource:key,withExtension:"png",subdirectory:"Media"),
+        let resource = key == "Custom" ? "Icon" : key
+        guard variants.contains(resource), let file = Bundle.main.url(forResource:resource,withExtension:"png",subdirectory:"Media"),
               let image = NSImage(contentsOf:file) else { return false }
-        let custom:NSImage? = key == "Icon" ? nil : image
+        let custom:NSImage?
+        if key == "Custom" {
+            guard let tinted = IconTint.icon(image,rgb:rgb ?? ud.integer(forKey:"desktopTint")) else { return false }
+            custom = tinted
+        } else { custom = key == "Icon" ? nil : image }
         if selection != nil || key != "Icon" || ud.bool(forKey:"desktopIconProblem") {
             let success = FinderIcon.apply(custom,to:Bundle.main.bundleURL)
             ud.set(!success,forKey:"desktopIconProblem")
@@ -219,7 +238,7 @@ struct IconChoice: View {
                     chosen = UIApplication.shared.alternateIconName ?? "Icon"
                 }
                 #endif
-            HStack(spacing:6) {
+            LazyVGrid(columns:[GridItem(.adaptive(minimum:70),spacing:6)],spacing:12) {
                 ForEach(Self.variants.indices,id:\.self) { i in
                     let key = Self.variants[i]
                     Button { select(key) } label: {
@@ -240,6 +259,11 @@ struct IconChoice: View {
                 }
             }
             #if os(macOS)
+            HStack {
+                ColorPicker("Свой цвет",selection:$picked,supportsOpacity:false)
+                if chosen == "Custom" { Image(systemName:"checkmark.circle.fill").foregroundStyle(.green) }
+                Button("Применить"){ applyTint() }.buttonStyle(.bordered)
+            }.onAppear { picked = Self.storedColor() }
             if finderIssue {
                 Text("Не удалось изменить значок в Finder. Переместите приложение в доступную для записи папку «Программы» и повторите выбор.").font(.caption).foregroundStyle(.secondary)
             }
