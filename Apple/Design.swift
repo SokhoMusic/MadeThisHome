@@ -98,6 +98,7 @@ struct TileSurface: View {
 
 struct RoomPhoto: ViewModifier {
     let id:String
+    var cover = false
     @State var selection: PhotosPickerItem?
     @State var photo: CGImage?
     @State var failed = false
@@ -112,13 +113,13 @@ struct RoomPhoto: ViewModifier {
         return CGImageSourceCreateThumbnailAtIndex(source,0,opts as CFDictionary)
     }
     func body(content:Content) -> some View {
-        content.padding(photo == nil ? 0 : 10)
+        content.padding(photo == nil || cover ? 0 : 10)
             .background {
                 if let photo {
                     GeometryReader { geo in
                         Image(decorative:photo,scale:1).resizable().scaledToFill()
                             .frame(width:geo.size.width,height:geo.size.height)
-                            .overlay(pageBG.opacity(0.38)).clipped()
+                            .overlay(pageBG.opacity(cover ? 0.60 : 0.38)).clipped()
                     }.clipShape(RoundedRectangle(cornerRadius:24))
                 }
             }
@@ -127,7 +128,7 @@ struct RoomPhoto: ViewModifier {
                     if photo != nil {
                         Button { try? FileManager.default.removeItem(at:file); photo = nil } label: { Image(systemName:"xmark.circle.fill") }.accessibilityLabel("Убрать фото")
                     }
-                    PhotosPicker(selection:$selection,matching:.images) { Image(systemName:"photo").padding(5) }.accessibilityLabel("Фото комнаты")
+                    PhotosPicker(selection:$selection,matching:.images) { Image(systemName:"photo").padding(5) }.accessibilityLabel(cover ? "Обложка сценария" : "Фото комнаты")
                 }.buttonStyle(.plain).foregroundStyle(.secondary).padding(photo == nil ? 0 : 8)
             }
             .task(id:id) { if let d = try? Data(contentsOf:file) { photo = Self.thumbnail(d) } }
@@ -151,10 +152,11 @@ struct Extras: View {
         VStack(alignment:.leading,spacing:12) {
             Label("Оформление",systemImage:"paintpalette.fill").font(.headline)
             Picker("Тема",selection:$m.look.theme) {
-                ForEach(["Системная","Светлая","Тёмная","OLED"],id:\.self) { Text($0) }
+                ForEach(["Системная","По солнцу","Светлая","Тёмная","OLED"],id:\.self) { Text($0) }
             }
             Toggle("Liquid Glass",isOn:$m.look.glass)
-            Text("Удерживайте плитку для выбора значка и цвета. Перетащите её на другую плитку в той же комнате или в избранном.").font(.caption).foregroundStyle(.secondary)
+            SkySettings()
+            Text("Удерживайте название комнаты для выбора цвета. Нажмите на значок фото для фона комнаты или обложки сценария. Удерживайте плитку для выбора значка и цвета. Перетащите её на другую плитку в той же комнате или в избранном.").font(.caption).foregroundStyle(.secondary)
             #if os(iOS)
             Toggle("Тактильный отклик",isOn:$m.look.haptics)
             Divider()

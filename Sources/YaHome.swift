@@ -1325,6 +1325,7 @@ final class HomeModel: ObservableObject {
             return
         }
         var req = URLRequest(url: url)
+        req.cachePolicy = .reloadIgnoringLocalCacheData
         req.timeoutInterval = 15
         req.setValue("application/vnd.github+json", forHTTPHeaderField: "Accept")
         req.setValue("MadeThisHome/" + appVersion, forHTTPHeaderField: "User-Agent")
@@ -1350,10 +1351,11 @@ final class HomeModel: ObservableObject {
         }.resume()
     }
 
-    /// раз в сутки, без вопросов и установки
+    var checkedThisLaunch = false
     func autoCheckUpdateIfNeeded() {
         guard autoUpdateCheck else { return }
-        if let l = lastUpdateCheck, Date().timeIntervalSince(l) < 24 * 3600 { return }
+        if checkedThisLaunch, let l = lastUpdateCheck, Date().timeIntervalSince(l) < 24 * 3600 { return }
+        checkedThisLaunch = true
         checkUpdate(manual: false)
     }
 
@@ -2609,7 +2611,19 @@ final class HomeModel: ObservableObject {
         withAnimation(.easeInOut(duration: 0.22)) { detailID = id }
     }
 
+    #if os(macOS)
+    @Published var studioID:String?
+    var studioEnteredFullscreen = false
+    func leaveStudio() {
+        studioID = nil
+        if studioEnteredFullscreen, let w = DesktopTools.shared.window,w.styleMask.contains(.fullScreen) { w.toggleFullScreen(nil) }
+        studioEnteredFullscreen = false
+    }
+    #endif
     func closeDetail() {
+        #if os(macOS)
+        if studioID != nil { leaveStudio() }
+        #endif
         withAnimation(.easeInOut(duration: 0.22)) { detailID = nil }
     }
 
@@ -3830,6 +3844,7 @@ struct Tile: View {
                         }
                     }
                     .frame(width: 66, height: 66)
+                    .modifier(DevicePulse(active:lit || d.busy))
                     Spacer(minLength: 2)
                     if !d.online {
                         Image(systemName: "wifi.slash").font(.system(size: 14, weight: .semibold))
@@ -4028,7 +4043,7 @@ struct RoomSection: View {
             HStack(spacing: 8) {
                 Button(action: { m.toggleCollapse(room.id) }) {
                     HStack(spacing: 6) {
-                        Text(room.name).font(.system(size: 18, weight: .bold))
+                        Text(room.name).font(.system(size: 18, weight: .bold)).lineLimit(1).foregroundStyle(m.look.color("room:"+room.id) ?? Color.primary)
                         if closed {
                             Text("\(room.devices.count)").font(.system(size: 12, weight: .bold)).foregroundColor(.secondary)
                                 .padding(.horizontal, 7).padding(.vertical, 2)
@@ -4039,6 +4054,7 @@ struct RoomSection: View {
                     }
                 }.buttonStyle(.plain).focusable(false)
                 .contextMenu {
+                    RoomColors(m:m,id:room.id)
                     Button("В самый верх") { m.moveRoom(room.id, -1000) }
                     Button("В самый низ") { m.moveRoom(room.id, 1000) }
                     Divider()
@@ -4077,6 +4093,7 @@ struct RoomSection: View {
             }
         }
         .modifier(RoomPhoto(id:room.id))
+        .background((m.look.color("room:"+room.id) ?? .clear).opacity(0.18),in:RoundedRectangle(cornerRadius:24))
 #if os(macOS)
         .onHover { h in
             if h { m.hoverRoom = room.id } else if m.hoverRoom == room.id { m.hoverRoom = nil }
@@ -4151,7 +4168,7 @@ struct DevicesPage: View {
                         .frame(maxWidth: .infinity).padding(.top, 40)
                 }
             }
-            .padding(.horizontal, 16).padding(.top, 4).padding(.bottom, 96)
+            .padding(.horizontal, 16).padding(.top, 4).padding(.bottom, 144)
         }
     }
 }
@@ -4177,8 +4194,9 @@ struct SceneCard: View {
                     .foregroundStyle(m.isFav(key) ? Color.orange : Color.secondary)
                     .frame(width:36,height:44).contentShape(Rectangle())
             }.accessibilityLabel(m.isFav(key) ? "Убрать сценарий из избранного" : "Добавить сценарий в избранное")
-        }.buttonStyle(.plain).padding(.leading,10).padding(.trailing,3).frame(height:64)
-            .background(tileBG,in:RoundedRectangle(cornerRadius:18))
+        }.buttonStyle(.plain).padding(.leading,10).padding(.trailing,3).padding(.top,30).frame(height:96)
+            .modifier(RoomPhoto(id:"scene:"+s.id,cover:true))
+            .background(LinearGradient(colors:[purple.opacity(0.18),tileBG],startPoint:.topLeading,endPoint:.bottomTrailing),in:RoundedRectangle(cornerRadius:20))
     }
 }
 
@@ -4747,6 +4765,7 @@ struct BackBar: View {
 }
 
 struct DetailView: View {
+    @State var studio = false
     let d: Dev
     @ObservedObject var m: HomeModel
 
@@ -4785,6 +4804,30 @@ struct DetailView: View {
             .padding(.horizontal, 18).padding(.top, 16).padding(.bottom, 8)
             ScrollView {
                 VStack(spacing: 14) {
+                    if d.cat == "light" {
+                        Button {
+                            #if os(macOS)
+                            let tools = DesktopTools.shared
+                            tools.open()
+                            if let window = tools.window,!window.styleMask.contains(.fullScreen) {
+                                window.toggleFullScreen(nil)
+                                m.studioEnteredFullscreen = true
+                            }
+                            m.studioID = d.id
+                            #else
+                            studio = true
+                            #endif
+                        } label: { Label("Свет на весь экран",systemImage:"arrow.up.left.and.arrow.down.right") }
+                        .buttonStyle(.bordered)
+                        #if os(iOS)
+                        .fullScreenCover(isPresented:$studio) {
+                            if let current = m.device(d.id) {
+                                LightStudio(m:m,d:current){ studio = false }
+                                    .overlay(alignment:.bottom) { if let t = m.toast { Text(t).padding().background(.regularMaterial,in:Capsule()) } }
+                            } else { Button("Закрыть"){ studio = false } }
+                        }
+                        #endif
+                    }
                     if rich {
                         ZStack(alignment: .bottomTrailing) {
                             DevImage(d: d, size: 112)
@@ -5437,6 +5480,7 @@ struct StatsPage: View {
         let list = series
         ScrollView {
             VStack(alignment: .leading, spacing: 12) {
+                ClimateMap(rooms:m.scopedRooms)
                 HomeReport(model:m)
                 HStack(spacing: 6) {
                     ForEach(0..<4) { i in
@@ -5650,8 +5694,8 @@ struct SettingsView: View {
                             Text(msg).font(.system(size: 12)).foregroundColor(.secondary)
                         }
                         Divider()
-                        SetRow(symbol: "clock.arrow.circlepath", tint: Color(red: 0.25, green: 0.6, blue: 1), title: "Проверять раз в сутки",
-                               sub: "Показывать уведомление о новой версии",
+                        SetRow(symbol: "clock.arrow.circlepath", tint: Color(red: 0.25, green: 0.6, blue: 1), title: "Проверять при запуске",
+                               sub: "При каждом запуске и затем раз в сутки",
                                get: { m.autoUpdateCheck }, set: { m.autoUpdateCheck = $0 })
                     }
                     .card()
@@ -5943,6 +5987,7 @@ struct TabButton: View {
 }
 
 struct RootView: View {
+    @ObservedObject var sky = Sky.shared
     @ObservedObject var m: HomeModel
     var onQuit: () -> Void
     var wide = false
@@ -6008,7 +6053,7 @@ struct RootView: View {
                     }
                 }
                 .padding(.horizontal, 18).padding(.top, 16).padding(.bottom, 10)
-                if m.token != nil, m.showUpdateBanner, let t = m.latestTag {
+                if m.showUpdateBanner, let t = m.latestTag {
                     UpdateBanner(m: m, tag: t).padding(.horizontal, 14).padding(.bottom, 8)
                 }
                 if m.token == nil {
@@ -6025,7 +6070,8 @@ struct RootView: View {
                         Spacer()
                     }.frame(maxWidth: .infinity)
                 } else {
-                    if m.tab == 0 { DevicesPage(m: m) } else if m.tab == 1 { ScenariosPage(m: m) } else if m.tab == 3 { StatsPage(m: m) } else { SettingsView(m: m, onQuit: onQuit) }
+                    if m.tab == 0 { HomePage(m: m) } else if m.tab == 1 { ScenariosPage(m: m) } else if m.tab == 3 { StatsPage(m: m) } else { SettingsView(m: m, onQuit: onQuit) }
+                    if m.tab == 0 { FloatingFavorites(m:m) }
                     Divider()
                     HStack {
                         TabButton(symbol: "house.fill", title: "Мой дом", on: m.tab == 0, action: { m.tab = 0 })
@@ -6042,13 +6088,18 @@ struct RootView: View {
                         BusyBanner(d: d, m: m)
                     }
                 }
-                .padding(.horizontal, 14).padding(.bottom, 66)
+                .padding(.horizontal, 14).padding(.bottom, 128)
             }
             if let id = m.detailID, let d = m.device(id) {
                 DetailView(d: d, m: m)
                     .transition(.move(edge: .trailing))
                     .zIndex(5)
             }
+            #if os(macOS)
+            if wide,let id = m.studioID,let d = m.device(id),m.token != nil {
+                LightStudio(m:m,d:d){ m.leaveStudio() }.zIndex(6)
+            }
+            #endif
             if let t = m.toast {
                 Text(t).font(.system(size: 12, weight: .semibold)).foregroundColor(.white)
                     .multilineTextAlignment(.center).lineLimit(3)
@@ -6056,7 +6107,7 @@ struct RootView: View {
                     .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(Color.black.opacity(0.82)))
                     .padding(.horizontal, 30)
                     .onTapGesture { m.toast = nil }
-                    .padding(.bottom, 70)
+                    .padding(.bottom, 70).zIndex(7)
             }
         }
 #if os(macOS)
@@ -6065,11 +6116,18 @@ struct RootView: View {
 #else
         .frame(maxWidth: .infinity, maxHeight: .infinity)
 #endif
-        .background(m.look.theme == "OLED" ? Color.black : pageBG)
-        .preferredColorScheme(m.look.scheme)
+        .background { SkyBackdrop(oled:m.look.theme == "OLED") }
+        .preferredColorScheme(m.look.theme == "По солнцу" ? (sky.day ? .light : .dark) : m.look.scheme)
+        .task {
+            while !Task.isCancelled {
+                await sky.update()
+                try? await Task.sleep(nanoseconds:60_000_000_000)
+            }
+        }
 #if os(macOS)
         .onExitCommand {
-            if m.quickID != nil { m.quickID = nil }
+            if m.studioID != nil { m.leaveStudio() }
+            else if m.quickID != nil { m.quickID = nil }
             else if m.detailID != nil { m.closeDetail() }
             else if m.tab == 2 { m.tab = 0 }
         }
