@@ -306,6 +306,7 @@ struct Dev: Identifiable {
     var modes: [ModeCap] = []
     var toggles: [ToggleCap] = []
     var color: ColorCap?
+    var batteryLow = false
     var props: [Prop] = []
     var reportedMetrics = Set<String>()
     var others: [OtherCap] = []
@@ -406,6 +407,7 @@ struct Dev: Identifiable {
             let params = p["parameters"] as? [String:Any] ?? [:]
             guard let inst = (state["instance"] ?? params["instance"]) as? String else { continue }
             reportedMetrics.insert(inst)
+            if inst == "battery_level", state["value"] as? String == "low" { batteryLow = true }
             guard var value = dnum(state["value"]) else { continue }
             if inst == "temperature",let unit = params["unit"] as? String,unit.contains("fahrenheit") {
                 value = (value-32)*5/9
@@ -1224,9 +1226,16 @@ final class HomeModel: ObservableObject {
             ud.set(try? JSONEncoder().encode(look),forKey:"look")
         }
     }
+    @Published var smartEnabled = ud.object(forKey:"smartEnabled") as? Bool ?? true {
+        didSet { ud.set(smartEnabled,forKey:"smartEnabled"); if !smartEnabled { recentUses = [:] } }
+    }
+    @Published var recentUses = UsageWindow.trim(ud.dictionary(forKey:"recentUses") as? [String:[Double]] ?? [:], at:Date()) {
+        didSet { ud.set(recentUses,forKey:"recentUses") }
+    }
     @Published var token: String? = Keychain.get() {
         didSet {
             if token == nil {
+                recentUses = [:]
                 #if os(iOS)
                 Departure.shared.stop()
                 #endif
@@ -2439,7 +2448,8 @@ final class HomeModel: ObservableObject {
         return s
     }
 
-    func send(_ devices: [[String: Any]], retry: Bool = true) {
+    func send(_ devices: [[String: Any]], retry: Bool = true, individual: Bool = true) {
+        let session = token
         let body: [String: Any] = ["devices": devices]
         var ids: [String] = []
         for d in devices { if let i = d["id"] as? String { ids.append(i) } }
@@ -2490,11 +2500,23 @@ final class HomeModel: ObservableObject {
             // производитель иногда отвечает «неизвестной ошибкой» с первого раза — пробуем ещё раз
             let soft: Set<String> = ["UNKNOWN_ERROR", "DEVICE_BUSY", "INTERNAL_ERROR"]
             if retry, !codes.isEmpty, errs.count == codes.count, codes.allSatisfy({ soft.contains($0) }) {
-                DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { s.send(devices, retry: false) }
+                DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { if session == s.token { s.send(devices, retry: false, individual: individual) } }
                 return
             }
             for id in failed { noAnswer[id] = Date() }
-            if errs.isEmpty { for id in ids { noAnswer[id] = nil } }
+            if errs.isEmpty {
+                for id in ids { noAnswer[id] = nil }
+                if individual, s.smartEnabled, session != nil, s.token == session, ids.count == 1,
+                   let id = ids.first, let responses = json?["devices"] as? [[String:Any]],
+                   let result = responses.first(where: { $0["id"] as? String == id }),
+                   let caps = result["capabilities"] as? [[String:Any]], !caps.isEmpty,
+                   caps.allSatisfy({ cap in
+                       let st = cap["state"] as? [String:Any]
+                       return (st?["action_result"] as? [String:Any])?["status"] as? String == "DONE"
+                   }) {
+                    UsageWindow.record(id, in:&s.recentUses, at:Date())
+                }
+            }
             if let e = errs.first {
                 // откатываем показанное заранее состояние
                 for id in failed { s.pending = s.pending.filter { !$0.key.hasPrefix(id + "|") } }
@@ -2553,7 +2575,7 @@ final class HomeModel: ObservableObject {
             list.append(["id": d.id, "actions": [onAction(on)]])
         }
         notifyStatus()
-        if !list.isEmpty { send(list) }
+        if !list.isEmpty { send(list, individual: false) }
     }
 
     func setCategory(_ key: String, on: Bool) {
@@ -2563,7 +2585,7 @@ final class HomeModel: ObservableObject {
             list.append(["id": d.id, "actions": [onAction(on)]])
         }
         notifyStatus()
-        if !list.isEmpty { send(list) }
+        if !list.isEmpty { send(list, individual: false) }
     }
 
     func adjustVolume(_ id:String,by delta:Double) {
@@ -3810,7 +3832,7 @@ func tileBits(_ d: Dev) -> [Bit] {
             case "temperature": out.append(Bit(sym: "thermometer.medium", text: Dev.num(p.value) + "°"))
             case "humidity": out.append(Bit(sym: "humidity.fill", text: String(Int(p.value.rounded())) + "%"))
             case "power": if d.on == true { out.append(Bit(sym: "bolt.fill", text: String(Int(p.value.rounded())) + " Вт")) }
-            case "battery_level": if p.value < 25 { out.append(Bit(sym: "battery.25", text: String(Int(p.value.rounded())) + "%", color: offRed)) }
+            case "battery_level": if p.value <= 20 { out.append(Bit(sym: "battery.25", text: String(Int(p.value.rounded())) + "%", color: offRed)) }
             case "co2_level": out.append(Bit(text: "CO₂ " + String(Int(p.value.rounded()))))
             default: break
             }
@@ -4242,6 +4264,7 @@ struct DevicesPage: View {
                         }.buttonStyle(.plain).focusable(false)
                     }
                 }
+                if m.filter == nil && m.smartEnabled { SmartShelf(m:m) }
                 if m.filter == nil && (!m.favDevices.isEmpty || !m.favScenes.isEmpty) {
                     VStack(alignment: .leading, spacing: 10) {
                         HStack(spacing: 6) {
@@ -5608,6 +5631,7 @@ struct StatsPage: View {
         let list = series
         ScrollView {
             VStack(alignment: .leading, spacing: 12) {
+                DeviceHealth(rooms:m.scopedRooms) { m.openDetail($0.id) }
                 ClimateMap(rooms:m.scopedRooms)
                 HomeReport(model:m).id(m.hh)
                 if list.isEmpty && !m.allDevices.contains(where: { $0.on != nil }) {
@@ -6038,9 +6062,18 @@ struct SettingsView: View {
 // MARK: - Вход
 
 struct LoginView: View {
+    @State private var demo = false
     @ObservedObject var m: HomeModel
 
     var body: some View {
+        if demo {
+            DemoHome { demo = false }
+        } else {
+            loginForm
+        }
+    }
+
+    private var loginForm: some View {
         VStack(spacing: 14) {
             Spacer()
             ZStack {
@@ -6060,6 +6093,9 @@ struct LoginView: View {
                     .padding(.horizontal, 24).padding(.vertical, 11)
                     .background(Capsule().fill(purple))
             }.buttonStyle(.plain).focusable(false)
+            if !m.waiting {
+                Button("Попробовать без входа") { demo = true }.buttonStyle(.bordered)
+            }
             Button(action: { m.showManual.toggle() }) {
                 Text("Не получается войти?").font(.system(size: 12)).foregroundColor(.secondary)
             }.buttonStyle(.plain).focusable(false)

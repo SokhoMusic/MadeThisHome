@@ -156,6 +156,11 @@ struct Extras: View {
             }
             Toggle("Liquid Glass",isOn:$m.look.glass)
             SkySettings()
+            Toggle("Умное избранное",isOn:$m.smartEnabled)
+            Text("После двух обращений в одно время суток устройство может появиться на главной. Учитываются последние 28 дней на этом устройстве. Отключение очищает историю подсказок.").font(.caption).foregroundStyle(.secondary)
+            if !m.recentUses.isEmpty {
+                Button("Очистить историю подсказок") { m.recentUses = [:] }
+            }
             Text("Удерживайте название комнаты для выбора цвета. Нажмите на значок фото для фона комнаты или обложки сценария. Удерживайте плитку для выбора значка и цвета. Перетащите её на другую плитку в той же комнате или в избранном.").font(.caption).foregroundStyle(.secondary)
             #if os(iOS)
             Toggle("Тактильный отклик",isOn:$m.look.haptics)
