@@ -1,0 +1,57 @@
+name: Made This Home
+on:
+  push:
+    branches: [main]
+    paths: ['VERSION', 'Sources/**', 'Apple/**', 'Media/**', 'Widget/**', 'tools/**', '.github/workflows/build.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: release-main
+  cancel-in-progress: false
+jobs:
+  build:
+    if: github.ref == 'refs/heads/main'
+    runs-on: macos-15
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v4
+      - run: brew install xcodegen
+        env:
+          HOMEBREW_NO_AUTO_UPDATE: 1
+      - run: bash tools/build.sh
+        env:
+          SPARKLE_PUBLIC_KEY: ${{ vars.SPARKLE_PUBLIC_KEY }}
+          IOS_GROUP: ${{ vars.IOS_GROUP }}
+          MAC_GROUP: ${{ vars.MAC_GROUP }}
+      - name: Sign Mac update
+        env:
+          SPARKLE_PRIVATE_KEY: ${{ secrets.SPARKLE_PRIVATE_KEY }}
+          SPARKLE_PUBLIC_KEY: ${{ vars.SPARKLE_PUBLIC_KEY }}
+        run: bash tools/feed.sh
+      - uses: actions/upload-artifact@v4
+        with:
+          name: MadeThisHome
+          path: dist/
+          if-no-files-found: error
+  release:
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: MadeThisHome
+          path: dist
+      - name: Publish new version
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          version=$(cat VERSION)
+          if gh release view "v$version" >/dev/null 2>&1; then
+            echo "Version already released. Increase VERSION for the next release."
+            exit 0
+          fi
+          gh release create "v$version" dist/* --target "$GITHUB_SHA" --title "Made This Home $version" --notes-file RELEASE.md

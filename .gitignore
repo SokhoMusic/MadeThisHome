@@ -1,0 +1,14 @@
+.DS_Store
+build/
+dist/
+*.zip
+*.log
+*.xcuserstate
+.swiftpm/
+project.json
+*.xcodeproj/
+*.p12
+*.mobileprovision
+*.key
+*.pem
+.env
