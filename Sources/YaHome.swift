@@ -1178,6 +1178,8 @@ func udBool(_ k: String, _ def: Bool) -> Bool {
 // MARK: - Модель данных и обращение к API
 
 final class HomeModel: ObservableObject {
+    @Published var meter = MeterBook()
+    var lastMeterSave = Date.distantPast
     @Published var look = Look.load() {
         didSet {
             ud.set(try? JSONEncoder().encode(look),forKey:"look")
@@ -1388,8 +1390,10 @@ final class HomeModel: ObservableObject {
             self?.error = msg
         }
         loadHistory()
+        loadMeter()
         CloudPreferences.shared.start(self)
         QuickAccess.share(token)
+        if token == nil { publishSnapshot() }
     }
 
     // MARK: история показаний датчиков (копится, пока работает виджет)
@@ -1652,7 +1656,7 @@ final class HomeModel: ObservableObject {
         var changed = false
         for d in allDevices where d.online && !d.isKettle {
             for p in d.props where HomeModel.tracked.contains(p.instance) {
-                if p.instance == "power" && d.on != true { continue }
+                if p.instance == "power" && p.value < 0 { continue }
                 let k = d.id + "|" + p.instance
                 var arr = h[k] ?? []
                 if let last = arr.last, now - last[0] < 290 { continue }
@@ -1998,6 +2002,7 @@ final class HomeModel: ObservableObject {
             d.roomID = old.roomID
             d.hhID = old.hhID
             d.name = old.name
+            s.sample([d])
             s.strip(&d)
             s.applyPending(&d)
             let t = d.props.first(where: { $0.instance == "temperature" })
@@ -2034,8 +2039,10 @@ final class HomeModel: ObservableObject {
         let now = Date()
         pending = pending.filter { $0.value.0 > now }
         var byRoom: [String: [Dev]] = [:]
+        var observed: [Dev] = []
         for r in j["devices"] as? [[String: Any]] ?? [] {
             var d = Dev(raw: r)
+            observed.append(d)
             strip(&d)
             applyPending(&d)
             byRoom[d.roomID, default: []].append(d)
@@ -2077,6 +2084,7 @@ final class HomeModel: ObservableObject {
             if let id = s["id"] as? String, let n = s["name"] as? String { sc.append(Scen(id: id, name: n)) }
         }
         scenarios = sc.sorted { byName($0.name, $1.name) }
+        sample(observed)
         detectDone()
         record()
         notifyStatus()
@@ -5419,6 +5427,7 @@ struct StatsPage: View {
         let list = series
         ScrollView {
             VStack(alignment: .leading, spacing: 12) {
+                HomeReport(model:m)
                 HStack(spacing: 6) {
                     ForEach(0..<4) { i in
                         Button(action: { m.statsPeriod = i }) {
@@ -6157,6 +6166,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             self.show(byHover: false)
             self.model.route(url)
         }
+    }
+
+    func applicationWillTerminate(_ notification: Notification) {
+        model.persistMeter()
+        HomeModel.historyQueue.sync {}
     }
 
     func applicationDidFinishLaunching(_ n: Notification) {

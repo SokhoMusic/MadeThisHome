@@ -4,6 +4,7 @@ import ImageIO
 import UniformTypeIdentifiers
 #if os(macOS)
 import AppKit
+import Security
 #else
 import UIKit
 #endif
@@ -41,7 +42,15 @@ struct Look: Codable, Equatable {
 final class CloudPreferences {
     static let shared = CloudPreferences()
     weak var model: HomeModel?
-    let cloud = NSUbiquitousKeyValueStore.default
+    lazy var cloud = NSUbiquitousKeyValueStore.default
+    var supported:Bool {
+        #if os(macOS)
+        guard let task = SecTaskCreateFromSelf(nil) else { return false }
+        return SecTaskCopyValueForEntitlement(task,"com.apple.developer.ubiquity-kvstore-identifier" as CFString,nil) != nil
+        #else
+        return true
+        #endif
+    }
     let key = "home.preferences.v1"
     var importing = false
     var observer: NSObjectProtocol?
@@ -52,16 +61,20 @@ final class CloudPreferences {
     }
     func start(_ m:HomeModel) {
         model = m
+        guard supported else {
+            m.cloudNote = "Для iCloud подпишите Mac-приложение с правом Key-Value Storage."
+            return
+        }
+        guard m.syncCloud else { return }
         if observer == nil {
             observer = NotificationCenter.default.addObserver(forName:NSUbiquitousKeyValueStore.didChangeExternallyNotification,object:cloud,queue:.main) { [weak self] _ in self?.receive() }
         }
-        guard m.syncCloud else { return }
         _ = cloud.synchronize()
         if cloud.data(forKey:key) != nil { receive() }
         else { save() }
     }
     func save() {
-        guard let m = model,m.syncCloud,!importing else { return }
+        guard let m = model,m.syncCloud,supported,!importing else { return }
         let snap = Snapshot(look:m.look,favorites:m.favs,rooms:m.roomOrder,offline:m.showOffline,sound:m.doneSound,updates:m.autoUpdateCheck)
         guard let data = try? JSONEncoder().encode(snap),data.count < 900000 else { m.cloudNote = "Настройки превышают лимит iCloud";return }
         cloud.set(data,forKey:key)

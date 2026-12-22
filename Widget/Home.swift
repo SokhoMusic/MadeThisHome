@@ -2,8 +2,28 @@ import SwiftUI
 import WidgetKit
 import AppIntents
 
+enum HomeSection: String,AppEnum {
+    case automatic, home, scenes, stats
+    static var typeDisplayRepresentation: TypeDisplayRepresentation = "Раздел дома"
+    static var caseDisplayRepresentations: [HomeSection:DisplayRepresentation] = [.automatic:"Избранное",.home:"Устройства",.scenes:"Сценарии",.stats:"Статистика"]
+    var name:String {
+        switch self {
+        case .scenes:return "Сценарии"
+        case .stats:return "Статистика"
+        default:return "Устройства"
+        }
+    }
+    var symbol:String {
+        switch self {
+        case .scenes:return "play.fill"
+        case .stats:return "chart.xyaxis.line"
+        default:return "house.fill"
+        }
+    }
+}
 struct SelectTiles: WidgetConfigurationIntent {
     static var title: LocalizedStringResource = "Плитки дома"
+    @Parameter(title:"Режим",default:.automatic) var section:HomeSection
     @Parameter(title:"Первая плитка") var first: HomeObject?
     @Parameter(title:"Вторая плитка") var second: HomeObject?
     @Parameter(title:"Третья плитка") var third: HomeObject?
@@ -12,6 +32,7 @@ struct Entry: TimelineEntry {
     let date = Date()
     let snapshot: HomeSnapshot?
     let canRun: Bool
+    var section:HomeSection = .automatic
 }
 struct Provider: AppIntentTimelineProvider {
     func placeholder(in context: Context) -> Entry { Entry(snapshot:nil,canRun:false) }
@@ -20,7 +41,7 @@ struct Provider: AppIntentTimelineProvider {
         let ids = [configuration.first,configuration.second,configuration.third].compactMap { $0?.id }
         let items = data?.tiles ?? []
         let selection = ids.isEmpty ? Array(items.prefix(3)) : ids.compactMap { id in items.first { $0.id == id } }
-        return Entry(snapshot:HomeSnapshot(date:data?.date ?? Date(),tiles:selection),canRun:QuickAccess.sharedToken() != nil)
+        return Entry(snapshot:HomeSnapshot(date:data?.date ?? Date(),tiles:selection),canRun:QuickAccess.sharedToken() != nil,section:configuration.section)
     }
     func timeline(for configuration:SelectTiles,in context:Context) async -> Timeline<Entry> {
         let e = await snapshot(for:configuration,in:context)
@@ -57,7 +78,11 @@ struct Dashboard: View {
                     Text(date,style:.time).font(.caption2).foregroundStyle(.secondary)
                 }
             }
-            if tiles.isEmpty {
+            if entry.section != .automatic {
+                Link(destination:URL(string:"madethishome://"+entry.section.rawValue)!) {
+                    Label(entry.section.name,systemImage:entry.section.symbol).foregroundStyle(violet).frame(maxWidth:.infinity,maxHeight:.infinity)
+                }
+            } else if tiles.isEmpty {
                 HStack {
                     Link(destination:URL(string:"madethishome://home")!) { Label("Дом",systemImage:"house.fill") }
                     if size == .systemMedium {
@@ -80,7 +105,9 @@ struct Dashboard: View {
         Group {
             #if os(iOS)
             if size == .accessoryRectangular {
-                if let t = tiles.first {
+                if entry.section != .automatic {
+                    Label(entry.section.name,systemImage:entry.section.symbol).widgetURL(URL(string:"madethishome://"+entry.section.rawValue))
+                } else if let t = tiles.first {
                     action(t) {
                         VStack(alignment:.leading) {
                             Label(t.title,systemImage:t.symbol).font(.headline)

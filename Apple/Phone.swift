@@ -15,6 +15,7 @@ struct Phone: App {
                     if value == .active { model.opened() }
                     if value == .background {
                         model.isOpen = false
+                        model.persistMeter()
                         model.timer?.invalidate()
                     }
                 }

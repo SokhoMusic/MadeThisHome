@@ -21,10 +21,12 @@ runbuild() {
   local opt="-O"
   if [ "${HOME_TEST:-}" = true ]; then opt="-Onone"; fi
   xcodebuild -project MadeThisHome.xcodeproj -scheme "$1" -configuration Release -destination "generic/platform=$2" \
-    -derivedDataPath "$PWD/build/Derived" CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO ONLY_ACTIVE_ARCH=NO SWIFT_OPTIMIZATION_LEVEL="$opt" build
+    -derivedDataPath "$PWD/build/Derived$1" CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO ONLY_ACTIVE_ARCH=NO SWIFT_OPTIMIZATION_LEVEL="$opt" build
 }
 work=$(mktemp -d)
-products="$PWD/build/Derived/Build/Products"
+products="$PWD/build/DerivedPhone/Build/Products"
+runbuild Desktop macOS &
+macbuild=$!
 runbuild Phone iOS
 mkdir "$work/Payload"
 ditto "$products/Release-iphoneos/MadeThisHome.app" "$work/Payload/MadeThisHome.app"
@@ -32,7 +34,8 @@ test -x "$work/Payload/MadeThisHome.app/PlugIns/PhoneWidget.appex/PhoneWidget"
 ditto -c -k --keepParent --norsrc "$work/Payload" "$work/MadeThisHome.ipa"
 unzip -tq "$work/MadeThisHome.ipa"
 mv "$work/MadeThisHome.ipa" dist/
-runbuild Desktop macOS
+wait "$macbuild"
+products="$PWD/build/DerivedDesktop/Build/Products"
 mac="$products/Release/MadeThisHome.app"
 ext="$mac/Contents/PlugIns/DesktopWidget.appex"
 test -x "$ext/Contents/MacOS/DesktopWidget"
