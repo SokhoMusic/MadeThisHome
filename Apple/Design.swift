@@ -164,16 +164,6 @@ struct Extras: View {
             #endif
             Divider()
             IconChoice()
-            Divider()
-            DisclosureGroup("Виджеты и команды") {
-                #if os(macOS)
-                if HomeSnapshot.store == nil { ReceiverSettings() }
-                else { Text("Общая группа подключена.") }
-                #else
-                Text(HomeSnapshot.store == nil ? "Для виджета добавьте App Group в подпись приложения и расширения." : (QuickAccess.sharedToken() == nil ? "Для кнопок нужен общий доступ к связке ключей." : "Общий доступ настроен. Выберите режим в настройках виджета."))
-                #endif
-                Text("В «Командах» добавьте «Управлять домом», выберите объект и действие. Название команды станет фразой для Siri.")
-            }.font(.caption)
         }.toggleStyle(.switch).card()
     }
 }

@@ -1,57 +1,37 @@
 import Foundation
-import Security
 import AppIntents
-import WidgetKit
 
 enum QuickError: LocalizedError {
     case setup, unavailable, rejected
     var errorDescription: String? {
         switch self {
-        case .setup: return "Проверьте вход в Made This Home и права App Group."
+        case .setup: return "Проверьте вход в Made This Home."
         case .unavailable: return "Объект недоступен. Обновите список в приложении."
         case .rejected: return "Яндекс не подтвердил выполнение команды."
         }
     }
 }
 
+struct ShortcutItem: Codable, Equatable {
+    let id: String
+    let title: String
+    let scene: Bool
+}
+
 enum QuickAccess {
-    static var group: String { Bundle.main.object(forInfoDictionaryKey:"HomeGroup") as? String ?? "" }
-    static var defaults: UserDefaults { HomeSnapshot.store ?? .standard }
-    static var catalog: [HomeTile] { HomeSnapshot.read()?.tiles ?? [] }
-    static var query: [String:Any] {
-        var q: [String:Any] = [kSecClass as String:kSecClassGenericPassword,
-            kSecAttrService as String:"home.madethis.quick", kSecAttrAccount as String:"actions",
-            kSecAttrAccessGroup as String:group]
-        #if os(macOS)
-        q[kSecUseDataProtectionKeychain as String] = true
-        #endif
-        return q
+    private static let key = "shortcuts.v1"
+    static var catalog: [ShortcutItem] {
+        guard let data = UserDefaults.standard.data(forKey:key) else { return [] }
+        return (try? JSONDecoder().decode([ShortcutItem].self,from:data)) ?? []
     }
-    static func sharedToken() -> String? {
-        guard HomeSnapshot.store != nil else { return nil }
-        var q = query
-        q[kSecReturnData as String] = true
-        var item: CFTypeRef?
-        guard SecItemCopyMatching(q as CFDictionary,&item) == errSecSuccess, let d = item as? Data else { return nil }
-        return String(data:d,encoding:.utf8)
+    static func replaceCatalog(_ items: [ShortcutItem]) {
+        guard items != catalog else { return }
+        UserDefaults.standard.set(try? JSONEncoder().encode(items), forKey:key)
+        HomeShortcuts.updateAppShortcutParameters()
     }
-    static func share(_ token: String?) {
-        guard HomeSnapshot.store != nil else { return }
-        guard let token else { SecItemDelete(query as CFDictionary); return }
-        if sharedToken() == token { return }
-        var q = query
-        let attrs: [String:Any] = [kSecValueData as String:Data(token.utf8), kSecAttrAccessible as String:kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly]
-        if SecItemUpdate(q as CFDictionary,attrs as CFDictionary) == errSecItemNotFound {
-            q.merge(attrs) { _,v in v }
-            SecItemAdd(q as CFDictionary,nil)
-        }
-    }
+
     static func request(_ path: String, body: [String:Any]? = nil) async throws -> [String:Any] {
-        #if HOME_EXTENSION
-        let token = sharedToken()
-        #else
-        let token = Keychain.get() ?? sharedToken()
-        #endif
+        let token = Keychain.get()
         guard let token, let url = URL(string:"https://api.iot.yandex.net/v1.0/"+path) else { throw QuickError.setup }
         var req = URLRequest(url:url,cachePolicy:.reloadIgnoringLocalCacheData,timeoutInterval:12)
         req.setValue("Bearer "+token,forHTTPHeaderField:"Authorization")
@@ -68,7 +48,7 @@ enum QuickAccess {
     }
 
     static func run(_ id: String, power: Bool? = nil) async throws {
-        guard let tile = catalog.first(where: { $0.id == id }), tile.actionable else { throw QuickError.unavailable }
+        guard let tile = catalog.first(where: { $0.id == id }) else { throw QuickError.unavailable }
         let raw = tile.scene ? String(id.dropFirst(6)) : id
         guard !raw.isEmpty, raw.allSatisfy({ $0.isLetter || $0.isNumber || "-_".contains($0) }) else { throw QuickError.unavailable }
         if tile.scene {
@@ -91,16 +71,7 @@ enum QuickAccess {
                   let caps = (row["capabilities"] ?? row["actions"]) as? [[String:Any]],
                   let state = caps.first?["state"] as? [String:Any],let status = state["action_result"] as? [String:Any],
                   status["status"] as? String == "DONE" else { throw QuickError.rejected }
-            await MainActor.run {
-            var tiles = catalog
-            if let i = tiles.firstIndex(where: { $0.id == id }) {
-                tiles[i].lit = on
-                tiles[i].value = on ? "Включено" : "Выключено"
-                HomeSnapshot.write(tiles)
-            }
-            }
         }
-        WidgetCenter.shared.reloadAllTimelines()
     }
 }
 
@@ -110,7 +81,7 @@ struct HomeObject: AppEntity {
     let id: String
     let name: String
     var displayRepresentation: DisplayRepresentation { DisplayRepresentation(title:"\(name)") }
-    init(_ tile: HomeTile) { id = tile.id; name = tile.title }
+    init(_ tile: ShortcutItem) { id = tile.id; name = tile.title }
 }
 struct HomeQuery: EntityStringQuery {
     var values: [HomeObject] { QuickAccess.catalog.map(HomeObject.init) }
@@ -131,16 +102,13 @@ struct RunHome: AppIntent {
     @Parameter(title:"Устройство или сценарий") var target: HomeObject
     @Parameter(title:"Действие",default:.toggle) var mode: PowerMode
     init() {}
-    init(_ tile: HomeTile) { target = HomeObject(tile); mode = .toggle }
     func perform() async throws -> some IntentResult {
         try await QuickAccess.run(target.id,power:mode == .toggle ? nil : mode == .turnOn)
         return .result()
     }
 }
-#if !HOME_EXTENSION
 struct HomeShortcuts: AppShortcutsProvider {
     static var appShortcuts: [AppShortcut] {
         AppShortcut(intent:RunHome(),phrases:["Управлять домом в \(.applicationName)","Запусти \(\.$target) в \(.applicationName)"],shortTitle:"Управлять домом",systemImageName:"house.fill")
     }
 }
-#endif

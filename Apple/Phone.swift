@@ -80,35 +80,7 @@ final class PhoneLogin: NSObject, ASWebAuthenticationPresentationContextProvidin
 #endif
 
 #if os(iOS)
-import ActivityKit
 import CoreLocation
-
-@MainActor
-enum LiveMonitor {
-    static func refresh(_ devices:[Dev]) {
-        guard ActivityAuthorizationInfo().areActivitiesEnabled else { return }
-        let current = Activity<ProcessAttributes>.activities
-        for activity in current where !devices.contains(where: { $0.id == activity.attributes.id }) {
-            Task { await activity.end(nil,dismissalPolicy:.immediate) }
-        }
-        for d in devices {
-            let percent = d.props.first { ["progress","program_progress","cleaning_progress"].contains($0.instance) }?.value
-            let f = d.progress ?? percent.map { min(1,max(0,$0/100)) }
-            let status = d.statusLine ?? "Работает"
-            let detail = status + (f.map { " · \(Int($0*100))%" } ?? "")
-            let state = ProcessAttributes.ContentState(detail:detail,fraction:f)
-            let content = ActivityContent(state:state,staleDate:Date().addingTimeInterval(90))
-            if let a = current.first(where:{ $0.attributes.id == d.id }) {
-                if a.content.state != state || (a.content.staleDate?.timeIntervalSinceNow ?? 0)<40 {
-                    Task { await a.update(content) }
-                }
-            } else if UIApplication.shared.applicationState == .active {
-                let info = ProcessAttributes(id:d.id,name:d.name,symbol:d.symbol)
-                _ = try? Activity.request(attributes:info,content:content,pushType:nil)
-            }
-        }
-    }
-}
 
 final class Departure: NSObject, CLLocationManagerDelegate, ObservableObject {
     static let shared = Departure()

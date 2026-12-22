@@ -30,25 +30,15 @@ macbuild=$!
 runbuild Phone iOS
 mkdir "$work/Payload"
 ditto "$products/Release-iphoneos/MadeThisHome.app" "$work/Payload/MadeThisHome.app"
-test -x "$work/Payload/MadeThisHome.app/PlugIns/PhoneWidget.appex/PhoneWidget"
+test -x "$work/Payload/MadeThisHome.app/MadeThisHome"
 ditto -c -k --keepParent --norsrc "$work/Payload" "$work/MadeThisHome.ipa"
 unzip -tq "$work/MadeThisHome.ipa"
 mv "$work/MadeThisHome.ipa" dist/
 wait "$macbuild"
 products="$PWD/build/DerivedDesktop/Build/Products"
 mac="$products/Release/MadeThisHome.app"
-ext="$mac/Contents/PlugIns/DesktopWidget.appex"
-test -x "$ext/Contents/MacOS/DesktopWidget"
 codesign --force --deep --sign - "$mac/Contents/Frameworks/Sparkle.framework"
-if [ -z "${MAC_GROUP:-}" ]; then
-  /usr/libexec/PlistBuddy -c 'Delete :com.apple.security.application-groups' build/DesktopWidget.entitlements
-fi
-codesign --force --sign - --entitlements build/DesktopWidget.entitlements "$ext"
-if [ -n "${MAC_GROUP:-}" ]; then
-  codesign --force --sign - --entitlements build/Desktop.entitlements "$mac"
-else
-  codesign --force --sign - "$mac"
-fi
+codesign --force --sign - "$mac"
 codesign --verify --deep --strict "$mac"
 ditto -c -k --keepParent "$mac" "$work/MadeThisHome-Mac.zip"
 mv "$work/MadeThisHome-Mac.zip" dist/

@@ -2,7 +2,7 @@ name: Made This Home
 on:
   push:
     branches: [main, integration]
-    paths: ['VERSION', 'Desktop/**', 'Sources/**', 'Apple/**', 'Media/**', 'Widget/**', 'tools/**', '.github/workflows/build.yml']
+    paths: ['VERSION', 'Desktop/**', 'Sources/**', 'Apple/**', 'Media/**', 'tools/**', '.github/workflows/build.yml']
   workflow_dispatch:
 permissions:
   contents: read
@@ -20,13 +20,9 @@ jobs:
           echo "$RUNNER_TEMP/xcodegen/bin" >> "$GITHUB_PATH"
       - name: Check energy and comfort calculations
         run: cat Apple/Metrics.swift tools/metrics_test.swift > "$RUNNER_TEMP/metrics.swift" && swift "$RUNNER_TEMP/metrics.swift"
-      - name: Check widget pages and mixed favourites
-        run: cat Apple/Board.swift tools/board_test.swift > "$RUNNER_TEMP/board.swift" && swift "$RUNNER_TEMP/board.swift"
       - run: bash tools/build.sh
         env:
           HOME_TEST: ${{ github.ref != 'refs/heads/main' }}
-          IOS_GROUP: ${{ vars.IOS_GROUP }}
-          MAC_GROUP: ${{ vars.MAC_GROUP }}
       - run: python3 tools/verify.py
       - uses: actions/upload-artifact@v4
         with:

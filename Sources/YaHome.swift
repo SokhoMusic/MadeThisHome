@@ -6,7 +6,6 @@ import AudioToolbox
 typealias NSImage = UIImage
 #endif
 import SwiftUI
-import WidgetKit
 import Network
 import Security
 
@@ -191,7 +190,7 @@ final class AuthServer {
     var h = location.hash.slice(1);
     var m = document.getElementById('m');
     if (h.indexOf('access_token') >= 0) {
-      fetch('/t?' + h).then(function (r) { m.textContent = r.ok ? 'Готово. Вернитесь в виджет — эту вкладку можно закрыть.' : 'Вход отклонён: неверный или устаревший запрос. Нажмите «Войти» в виджете ещё раз.'; });
+      fetch('/t?' + h).then(function (r) { m.textContent = r.ok ? 'Готово. Вернитесь в приложение — эту вкладку можно закрыть.' : 'Вход отклонён: неверный или устаревший запрос. Нажмите «Войти» в приложении ещё раз.'; });
     } else {
       m.textContent = 'Не удалось получить доступ. ' + (location.search || h || '');
     }
@@ -1184,18 +1183,15 @@ final class HomeModel: ObservableObject {
     @Published var look = Look.load() {
         didSet {
             ud.set(try? JSONEncoder().encode(look),forKey:"look")
-            if oldValue.symbols != look.symbols || oldValue.positions != look.positions { publishSnapshot() }
         }
     }
     @Published var token: String? = Keychain.get() {
         didSet {
-            QuickAccess.share(token)
             if token == nil {
                 #if os(iOS)
                 Departure.shared.stop()
                 #endif
-                HomeSnapshot.write([])
-                WidgetCenter.shared.reloadAllTimelines()
+                QuickAccess.replaceCatalog([])
             }
         }
     }
@@ -1233,7 +1229,7 @@ final class HomeModel: ObservableObject {
     @Published var collapsed: Set<String> = []
     @Published var doneMsg: String? = nil
 
-    // настройки виджета
+    // настройки приложения
     @Published var barMode: String = ud.string(forKey: "barMode") ?? "count" { didSet { ud.set(barMode, forKey: "barMode"); notifyStatus() } }
     @Published var barDevice: String = ud.string(forKey: "barDevice") ?? "" { didSet { ud.set(barDevice, forKey: "barDevice"); notifyStatus() } }
     @Published var barItems: [String] = HomeModel.loadBar() { didSet { ud.set(barItems, forKey: "barItems"); notifyStatus() } }
@@ -1244,7 +1240,7 @@ final class HomeModel: ObservableObject {
     @Published var showOffline: Bool = udBool("showOffline", true) { didSet { ud.set(showOffline, forKey: "showOffline") } }
 
     var badCaps: Set<String> = Set((ud.array(forKey: "badCaps") as? [String]) ?? []) { didSet { ud.set(Array(badCaps), forKey: "badCaps") } }
-    @Published var favs: [String] = (ud.array(forKey: "favs") as? [String]) ?? [] { didSet { publishSnapshot(); ud.set(favs, forKey: "favs") } }
+    @Published var favs: [String] = (ud.array(forKey: "favs") as? [String]) ?? [] { didSet { refreshShortcuts(); ud.set(favs, forKey: "favs") } }
     @Published var roomOrder: [String] = (ud.array(forKey: "roomOrder") as? [String]) ?? [] { didSet { ud.set(roomOrder, forKey: "roomOrder") } }
 
     let server = AuthServer()
@@ -1386,15 +1382,14 @@ final class HomeModel: ObservableObject {
         loadHistory()
         loadMeter()
         ud.removeObject(forKey:"cloudSync")
-        QuickAccess.defaults.removeObject(forKey:"widget.v2")
+        for key in ["widget.v2", "widget.v3"] { ud.removeObject(forKey:key) }
         #if os(iOS)
         if token == nil && !UIApplication.shared.isProtectedDataAvailable { return }
         #endif
-        if let token { QuickAccess.share(token) }
-        else { publishSnapshot() }
+        if token == nil { refreshShortcuts() }
     }
 
-    // MARK: история показаний датчиков (копится, пока работает виджет)
+    // MARK: история показаний датчиков (копится, пока работает приложение)
 
     @Published var history: [String: [[Double]]] = [:]
     @Published var statsPeriod = 0   // 0 — сутки, 1 — неделя, 2 — месяц, 3 — год, 4 — свой период
@@ -1899,9 +1894,6 @@ final class HomeModel: ObservableObject {
     }
 
     func logout() {
-        #if os(macOS)
-        LocalPublisher.shared.disconnect()
-        #endif
         Keychain.set(nil)
         token = nil
         rooms = []
@@ -2122,7 +2114,7 @@ final class HomeModel: ObservableObject {
 
     func notifyStatus() {
         onStatus?()
-        publishSnapshot()
+        refreshShortcuts()
     }
 
     // MARK: что показывать в строке меню
@@ -2439,7 +2431,7 @@ final class HomeModel: ObservableObject {
         send([["id": id, "actions": [["type": o.type, "state": ["instance": o.instance, "value": true]]]]], retry: false)
     }
 
-    /// вернуть кнопки, которые виджет спрятал после отказа Яндекса
+    /// вернуть кнопки, которые приложение скрыло после отказа Яндекса
     func restoreCaps(_ id: String) {
         badCaps = badCaps.filter { !$0.hasPrefix(id + "|") }
         refresh()
@@ -4619,7 +4611,7 @@ struct NoControlsCard: View {
                 Text("Управления нет").font(.system(size: 13, weight: .semibold))
             }
             if hidden > 0 {
-                Text("Раньше Яндекс отклонил команды для этого устройства, и виджет спрятал кнопки (\(hidden)). Если устройство снова работает через приложение «Дом с Алисой», верните их.")
+                Text("Раньше Яндекс отклонил команды для этого устройства, и приложение скрыло кнопки (\(hidden)). Если устройство снова работает через приложение «Дом с Алисой», верните их.")
                     .font(.system(size: 12)).foregroundColor(.secondary).fixedSize(horizontal: false, vertical: true)
                 Button(action: { m.restoreCaps(d.id) }) {
                     Text("Вернуть кнопки").font(.system(size: 12.5, weight: .semibold)).foregroundColor(.white)
@@ -4994,7 +4986,7 @@ func medianSpacing(_ p: [[Double]]) -> Double {
     return d[d.count / 2]
 }
 
-/// разрываем линию там, где виджет не собирал данные (выключен или спал)
+/// разрываем линию там, где приложение не собирал данные (закрыто или в режиме сна)
 func chartSegments(_ pts: [(Double, Double)], gap: Double) -> [[(Double, Double)]] {
     var out: [[(Double, Double)]] = []
     var cur: [(Double, Double)] = []
@@ -5492,7 +5484,7 @@ struct StatsPage: View {
                             }
                         }
                     }
-                    Text("Яндекс не хранит историю показаний, поэтому виджет копит её сам — раз в 5 минут, пока он запущен. История хранится без ограничения по сроку: свежие две недели подробно, более старое — с шагом 30 минут.")
+                    Text("Яндекс не хранит историю показаний, поэтому приложение копит её сам — раз в 5 минут, пока оно запущено. История хранится без ограничения по сроку: свежие две недели подробно, более старое — с шагом 30 минут.")
                         .font(.system(size: 11)).foregroundColor(.secondary).fixedSize(horizontal: false, vertical: true)
                         .padding(.horizontal, 4)
                 }
@@ -5502,7 +5494,7 @@ struct StatsPage: View {
     }
 }
 
-// MARK: - Настройки виджета
+// MARK: - Настройки
 
 struct SetRow: View {
     let symbol: String
@@ -5817,7 +5809,7 @@ struct SettingsView: View {
                     VStack(alignment: .leading, spacing: 0) {
                         let fl = m.favDevices
                         if fl.isEmpty && m.favScenes.isEmpty {
-                            Text("Нажмите ☆ рядом со сценарием или в карточке устройства. Они появятся на главном экране и в виджете «Избранное».")
+                            Text("Нажмите ☆ рядом со сценарием или в карточке устройства. Они появятся на главном экране.")
                                 .font(.system(size: 12)).foregroundColor(.secondary).fixedSize(horizontal: false, vertical: true)
                         }
                         ForEach(m.favScenes) { scene in
@@ -6002,7 +5994,7 @@ struct RootView: View {
                             }
                             .frame(width: 34, height: 34)
                             .contentShape(Circle())
-                        }.buttonStyle(.plain).focusable(false).help("Настройки виджета")
+                        }.buttonStyle(.plain).focusable(false).help("Настройки")
                     } else {
 #if os(macOS)
                         Button(action: onQuit) {
@@ -6188,10 +6180,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     var outSince: Date?
     func application(_ application: NSApplication, open urls: [URL]) {
         guard let url = urls.first else { return }
-        if url.scheme == "madethishome",url.host == "connect-widget" {
-            LocalPublisher.shared.confirm(url)
-            return
-        }
         DispatchQueue.main.async {
             self.show(byHover: false)
             self.model.route(url)
@@ -6206,7 +6194,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     func applicationDidFinishLaunching(_ n: Notification) {
         DesktopTools.shared.setup(model)
         IconChoice.restore()
-        LocalPublisher.shared.start()
 
         item = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
         item.button?.imagePosition = .imageLeft
@@ -6336,7 +6323,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
     }
 
-    /// курсор ушёл с окна виджета (и с его всплывающих панелей) — окно само закрывается
+    /// курсор ушёл с окна приложения (и с его всплывающих панелей) — окно само закрывается
     func checkHover() {
         guard pop.isShown else { watch?.invalidate(); return }
         // во время входа или ввода текста не закрываем
