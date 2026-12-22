@@ -52,6 +52,8 @@ struct Forecast: Codable {
     @Published private var nearby:Town?
     @Published var locationNote = ""
     var place:Town? { automatic ? nearby ?? town : town }
+    private let geocoder = CLGeocoder()
+    private var lookupID = UUID()
     private var lastAttempt = Date.distantPast
     private var pending = false
     private lazy var locator:CLLocationManager = {
@@ -67,6 +69,8 @@ struct Forecast: Codable {
         pending = false
         lastAttempt = .distantPast
         locationNote = ""
+        lookupID = UUID()
+        geocoder.cancelGeocode()
         nearby = nil
         resetWeather()
         requestWeather()
@@ -134,11 +138,27 @@ struct Forecast: Codable {
         let lon = Int((point.coordinate.longitude*10).rounded())
         let key = -1 - (lat+900)*3601 - (lon+1800)
         if nearby?.id != key {
-            nearby = Town(id:key,name:"Рядом со мной",admin1:nil,country:nil,
+            nearby = Town(id:key,name:"Определяем город…",admin1:nil,country:nil,
                           latitude:Double(lat)/10,longitude:Double(lon)/10)
             resetWeather()
         }
         Task { await update() }
+        geocoder.cancelGeocode()
+        let request = UUID()
+        lookupID = request
+        Task {
+            let places = try? await geocoder.reverseGeocodeLocation(point,preferredLocale:Locale(identifier:"ru_RU"))
+            guard automatic, lookupID == request, let current = nearby, current.id == key else { return }
+            let mark = places?.first
+            if let city = mark?.locality ?? mark?.subAdministrativeArea ?? mark?.administrativeArea {
+                nearby = Town(id:key,name:city,admin1:mark?.administrativeArea == city ? nil : mark?.administrativeArea,
+                              country:mark?.country,latitude:current.latitude,longitude:current.longitude)
+            } else if current.name == "Определяем город…" {
+                nearby = Town(id:key,name:String(format:"%.1f°, %.1f°",current.latitude,current.longitude),
+                              admin1:nil,country:nil,latitude:current.latitude,longitude:current.longitude)
+                locationNote = "Не удалось определить город. Показаны примерные координаты."
+            }
+        }
     }
     func update() async {
         now = Date()
@@ -195,7 +215,7 @@ struct SkySettings:View {
         if !sky.issue.isEmpty { Text(sky.issue).font(.caption) }
         DisclosureGroup(sky.place?.name ?? "Выбрать город вручную") {
             VStack(alignment:.leading,spacing:9) {
-                Text("При автоопределении Open-Meteo получает координаты с округлением до 0,1°. Ручной поиск отправляет название города. Выбор города отключит автоопределение. В OLED фон чёрный.")
+                Text("Город определяет служба геокодирования Apple. При автоопределении Open-Meteo получает координаты с округлением до 0,1°. Ручной поиск отправляет название города. Выбор города отключит автоопределение. В OLED фон чёрный.")
                 HStack {
                     TextField("Город",text:$query).textFieldStyle(.roundedBorder).onSubmit { Task { await search() } }
                     Button("Найти"){ Task { await search() } }

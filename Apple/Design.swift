@@ -99,6 +99,25 @@ struct TileSurface: View {
 struct RoomPhoto: ViewModifier {
     let id:String
     var cover = false
+    var roomName = ""
+    @State private var backgroundChoice = "auto"
+    var setting:String { "roomBackdrop."+id }
+    var seasonal:Bool { !cover && photo == nil && backgroundChoice != "off" }
+    var interior:Interior { Int(backgroundChoice).flatMap(Interior.init(rawValue:)) ?? Interior.match(roomName) }
+    func choose(_ key:String) {
+        backgroundChoice = key
+        ud.set(key,forKey:setting)
+    }
+    @ViewBuilder var options:some View {
+        Menu {
+            Button("Авто · " + Interior.match(roomName).title) { choose("auto") }
+            ForEach(Interior.allCases,id:\.rawValue) { item in
+                Button(item.title) { choose(String(item.rawValue)) }
+            }
+            Button("Без фона") { choose("off") }
+        } label: { Image(systemName:"sun.horizon").padding(4) }
+        .accessibilityLabel("Сезонный фон комнаты")
+    }
     @State var selection: PhotosPickerItem?
     @State var photo: CGImage?
     @State var failed = false
@@ -113,7 +132,7 @@ struct RoomPhoto: ViewModifier {
         return CGImageSourceCreateThumbnailAtIndex(source,0,opts as CFDictionary)
     }
     func body(content:Content) -> some View {
-        content.padding(photo == nil || cover ? 0 : 10)
+        content.padding((photo == nil && !seasonal) || cover ? 0 : 10)
             .background {
                 if let photo {
                     GeometryReader { geo in
@@ -121,6 +140,8 @@ struct RoomPhoto: ViewModifier {
                             .frame(width:geo.size.width,height:geo.size.height)
                             .overlay(pageBG.opacity(cover ? 0.60 : 0.38)).clipped()
                     }.clipShape(RoundedRectangle(cornerRadius:24))
+                } else if seasonal {
+                    InteriorBackground(room:interior)
                 }
             }
             .overlay(alignment:.topTrailing) {
@@ -128,10 +149,14 @@ struct RoomPhoto: ViewModifier {
                     if photo != nil {
                         Button { try? FileManager.default.removeItem(at:file); photo = nil } label: { Image(systemName:"xmark.circle.fill") }.accessibilityLabel("Убрать фото")
                     }
+                    if !cover && photo == nil { options }
                     PhotosPicker(selection:$selection,matching:.images) { Image(systemName:"photo").padding(5) }.accessibilityLabel(cover ? "Обложка сценария" : "Фото комнаты")
-                }.buttonStyle(.plain).foregroundStyle(.secondary).padding(photo == nil ? 0 : 8)
+                }.buttonStyle(.plain).foregroundStyle(.secondary).padding(4).background(.thinMaterial,in:Capsule()).padding(2)
             }
-            .task(id:id) { if let d = try? Data(contentsOf:file) { photo = Self.thumbnail(d) } }
+            .task(id:id) {
+                backgroundChoice = ud.string(forKey:setting) ?? "auto"
+                photo = (try? Data(contentsOf:file)).flatMap(Self.thumbnail)
+            }
             .onChange(of:selection) { _,item in
                 guard let item else { return }
                 Task {
@@ -161,7 +186,7 @@ struct Extras: View {
             if !m.recentUses.isEmpty {
                 Button("Очистить историю подсказок") { m.recentUses = [:] }
             }
-            Text("Удерживайте название комнаты для выбора цвета. Нажмите на значок фото для фона комнаты или обложки сценария. Удерживайте плитку для выбора значка и цвета. Перетащите её на другую плитку в той же комнате или в избранном.").font(.caption).foregroundStyle(.secondary)
+            Text("Значок солнца открывает сезонные фоны. Личное фото заменяет сезонный фон до удаления. Удерживайте название комнаты для выбора цвета. Нажмите на значок фото для фона комнаты или обложки сценария. Удерживайте плитку для выбора значка и цвета. Перетащите её на другую плитку в той же комнате или в избранном.").font(.caption).foregroundStyle(.secondary)
             #if os(iOS)
             Toggle("Тактильный отклик",isOn:$m.look.haptics)
             if m.allDevices.contains(where:{$0.kind.hasPrefix("light") && $0.on != nil}) || ud.object(forKey:"exitLights") != nil {

@@ -2127,7 +2127,9 @@ final class HomeModel: ObservableObject {
             guard let roomID = room["id"] as? String else { continue }
             for id in room["devices"] as? [String] ?? [] { membership[id] = roomID }
         }
+        var seenIDs = Set<String>()
         for r in j["devices"] as? [[String: Any]] ?? [] {
+            guard let stableID = r["id"] as? String, !stableID.isEmpty, seenIDs.insert(stableID).inserted else { continue }
             var d = Dev(raw: r)
             if d.roomID.isEmpty,let room = membership[d.id] { d.roomID = room }
             if d.online, let cache = climateDetails[d.id],now.timeIntervalSince(cache.0) < 300 { d.addMissing(cache.1) }
@@ -4152,11 +4154,16 @@ struct BusyBanner: View {
 }
 
 struct RoomSection: View {
+    @State private var showChannels = false
+    private var channels:[Dev] { room.devices.filter { $0.isMotionChannel } }
     let room: Room
     @ObservedObject var m: HomeModel
     let cols = deviceColumns
 
     var body: some View {
+        let motion = channels
+        let grouped = motion.count > 1 && !showChannels
+        let visible = grouped ? room.devices.filter { !$0.isMotionChannel || $0.id == motion.first?.id } : room.devices
         let anyOn = room.devices.contains { ($0.on ?? false) && $0.online }
         let canSwitch = room.devices.contains { $0.on != nil && $0.online }
         let isNone = room.id.hasPrefix("none") || room.name.lowercased().contains("не подключ")
@@ -4167,7 +4174,7 @@ struct RoomSection: View {
                     HStack(spacing: 6) {
                         Text(room.name).font(.system(size: 18, weight: .bold)).lineLimit(1).foregroundStyle(m.look.color("room:"+room.id) ?? Color.primary)
                         if closed {
-                            Text("\(room.devices.count)").font(.system(size: 12, weight: .bold)).foregroundColor(.secondary)
+                            Text("\(visible.count)").font(.system(size: 12, weight: .bold)).foregroundColor(.secondary)
                                 .padding(.horizontal, 7).padding(.vertical, 2)
                                 .background(Capsule().fill(softBtn))
                         }
@@ -4205,16 +4212,23 @@ struct RoomSection: View {
                             .frame(width: 110, alignment: .trailing)
                     }.buttonStyle(.plain).focusable(false)
                 }
-            }.padding(.trailing,54)
+            }.padding(.trailing,90)
             if !closed {
+                if showChannels && motion.count > 1 {
+                    Button("Свернуть датчики и зоны") { showChannels = false }.font(.caption)
+                }
                 LazyVGrid(columns: cols, spacing: 10) {
-                    ForEach(room.devices) { d in
-                        Tile(d: d, m: m)
+                    ForEach(visible) { d in
+                        if grouped && d.id == motion.first?.id {
+                            MotionChannels(devices:motion) { showChannels = true }
+                        } else {
+                            Tile(d: d, m: m)
+                        }
                     }
                 }
             }
         }
-        .modifier(RoomPhoto(id:room.id))
+        .modifier(RoomPhoto(id:room.id,roomName:room.name))
         .background((m.look.color("room:"+room.id) ?? .clear).opacity(0.18),in:RoundedRectangle(cornerRadius:24))
 #if os(macOS)
         .onHover { h in
