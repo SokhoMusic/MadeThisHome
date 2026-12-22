@@ -6,13 +6,16 @@ build.mkdir(exist_ok=True)
 version = Path('VERSION').read_text().strip()
 assert re.fullmatch(r'\d+\.\d+\.\d+',version)
 public = Path('Desktop/public.txt').read_text().strip()
+oauth = Path("YandexClientID.txt")
+client_id = oauth.read_text().strip() if oauth.is_file() else ""
+if client_id: assert re.fullmatch(r"[a-zA-Z0-9_-]{16,80}",client_id)
 project = dict(name='MadeThisHome', targets={}, schemes={},
     settings=dict(base=dict(SWIFT_VERSION='5.0', MARKETING_VERSION=version,
         CURRENT_PROJECT_VERSION=version, CODE_SIGN_STYLE='Automatic',
         SWIFT_COMPILATION_MODE='wholemodule', ENABLE_USER_SCRIPT_SANDBOXING='YES')))
 for platform, app in [('iOS','Phone'),('macOS','Desktop')]:
     mobile = platform == 'iOS'
-    props = dict(CFBundleName='$(PRODUCT_NAME)',CFBundleDisplayName='Made This Home',
+    props = dict(YandexClientID=client_id,CFBundleName='$(PRODUCT_NAME)',CFBundleDisplayName='Made This Home',
                  CFBundleExecutable='$(EXECUTABLE_NAME)', CFBundleIdentifier='$(PRODUCT_BUNDLE_IDENTIFIER)',
                  CFBundleVersion=version,CFBundleShortVersionString=version,CFBundleInfoDictionaryVersion='6.0',
                  CFBundleDevelopmentRegion='ru',CFBundlePackageType='APPL')

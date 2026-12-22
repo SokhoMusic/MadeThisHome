@@ -13,6 +13,8 @@ for phone in [True,False]:
         assert info['CFBundleURLTypes'][0]['CFBundleURLSchemes']==['madethishome']
         assert 'Open-Meteo' in info['NSLocationWhenInUseUsageDescription' if phone else 'NSLocationUsageDescription']
         assert info['CFBundleShortVersionString']==version
+        if Path('YandexClientID.txt').exists():
+            assert info['YandexClientID'] == Path('YandexClientID.txt').read_text().strip() and info['YandexClientID']
         target=app+('' if phone else 'MacOS/')+info['CFBundleExecutable']
         with z.open(target) as f:
             magic, arch = struct.unpack('>II',f.read(8))

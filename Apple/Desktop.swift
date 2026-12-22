@@ -146,9 +146,10 @@ struct DesktopSettings: View {
                 Text("⌥⌘\(i+1)   \(d.name)" + (["light","socket","switch"].contains(d.cat) ? "" : " · недоступно")).font(.caption)
             }
         }
-        Menu("Включать свет при запуске программы…") {
-            ForEach(model.allDevices.filter { $0.kind.hasPrefix("light") && $0.on != nil }) { d in
-                Button(d.name) { tools.chooseApp(d.id) }
+        let lights = model.allDevices.filter { $0.kind.hasPrefix("light") && $0.on != nil }
+        if !lights.isEmpty {
+            Menu("Включать свет при запуске программы…") {
+                ForEach(lights) { d in Button(d.name) { tools.chooseApp(d.id) } }
             }
         }
         ForEach(tools.programs.keys.sorted(),id:\.self) { app in

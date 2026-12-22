@@ -15,13 +15,7 @@ import Security
 // Работает через открытый API: https://api.iot.yandex.net/v1.0
 
 let appVersion = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "2.0.0"
-// Публичный ID OAuth-приложения автора (не секрет). Свой ID можно задать без пересборки:
-//   defaults write home.madethis.app clientID "ВАШ_ID"
-let defaultClientID = "38251f0a02ca44a0b84cd3494b462174"
-var clientID: String {
-    let v = UserDefaults.standard.string(forKey: "clientID")?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-    return v.isEmpty ? defaultClientID : v
-}
+let clientID = Bundle.main.object(forInfoDictionaryKey:"YandexClientID") as? String ?? ""
 let loopPort: UInt16 = 8765
 let redirectURI = "http://127.0.0.1:8765/callback"
 let apiBase = "https://api.iot.yandex.net/v1.0"
@@ -69,7 +63,6 @@ final class AuthServer {
     private var timeout: DispatchWorkItem?
     private var readyHandler: (() -> Void)?
 
-#if os(macOS)
     /// Синхронная проверка, что 127.0.0.1:порт свободен (NWListener сообщает об ошибке только асинхронно).
     private static func portIsFree(_ port: UInt16) -> Bool {
         let fd = socket(AF_INET, SOCK_STREAM, 0)
@@ -105,6 +98,7 @@ final class AuthServer {
                     l?.cancel()
                     self?.listener = nil
                     self?.timeout?.cancel()
+                    self?.stop()
                     self?.onFail?("Приёмник входа остановился (порт \(loopPort)). Повторите вход или вставьте токен вручную.")
                 }
             default: break
@@ -126,6 +120,9 @@ final class AuthServer {
     func stop() {
         timeout?.cancel()
         timeout = nil
+        #if os(iOS)
+        PhoneLogin.shared.cancel()
+        #endif
         readyHandler = nil
         let l = listener
         listener = nil          // сначала сбрасываем, чтобы обработчик состояния не считал остановку сбоем
@@ -135,12 +132,13 @@ final class AuthServer {
     private func handle(_ c: NWConnection) {
         c.start(queue: .main)
         c.receive(minimumIncompleteLength: 1, maximumLength: 8192) { [weak self] data, _, _, _ in
-            guard let self = self, let data = data, let text = String(data: data, encoding: .utf8) else { c.cancel(); return }
+            guard let self = self, self.listener != nil, let data = data, let text = String(data: data, encoding: .utf8) else { c.cancel(); return }
             let first = text.components(separatedBy: "\r\n").first ?? ""
             let parts = first.components(separatedBy: " ")
             let path = parts.count > 1 ? parts[1] : "/"
             var body = ""
             var status = "200 OK"
+            guard first.hasPrefix("GET "),text.lowercased().contains("\r\nhost: 127.0.0.1:\(loopPort)\r\n") else { c.cancel(); return }
             if path.hasPrefix("/t?") {
                 let q = String(path.dropFirst(3))
                 if !self.expectedState.isEmpty, AuthServer.param(q, "state") == self.expectedState,
@@ -152,20 +150,18 @@ final class AuthServer {
                     status = "403 Forbidden"
                     body = "bad state"
                 }
-            } else {
+            } else if path == "/callback" || path.hasPrefix("/callback?") {
                 body = AuthServer.page
+            } else {
+                status = "404 Not Found"
             }
             let bytes = Array(body.utf8)
-            let head = "HTTP/1.1 \(status)\r\nContent-Type: text/html; charset=utf-8\r\nContent-Length: \(bytes.count)\r\nConnection: close\r\n\r\n"
+            let head = "HTTP/1.1 \(status)\r\nContent-Type: text/html; charset=utf-8\r\nCache-Control: no-store\r\nReferrer-Policy: no-referrer\r\nContent-Security-Policy: default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; connect-src 'self'; frame-ancestors 'none'\r\nContent-Length: \(bytes.count)\r\nConnection: close\r\n\r\n"
             var out = Data(head.utf8)
             out.append(contentsOf: bytes)
             c.send(content: out, completion: .contentProcessed { _ in c.cancel() })
         }
     }
-
-#else
-    func stop() { PhoneLogin.shared.cancel() }
-#endif
 
     static func param(_ s: String, _ key: String) -> String? {
         for part in s.split(whereSeparator: { $0 == "&" || $0 == "?" || $0 == "#" }) {
@@ -190,7 +186,8 @@ final class AuthServer {
     var h = location.hash.slice(1);
     var m = document.getElementById('m');
     if (h.indexOf('access_token') >= 0) {
-      fetch('/t?' + h).then(function (r) { m.textContent = r.ok ? 'Готово. Вернитесь в приложение — эту вкладку можно закрыть.' : 'Вход отклонён: неверный или устаревший запрос. Нажмите «Войти» в приложении ещё раз.'; });
+      history.replaceState(null,'','/callback');
+      fetch('/t?' + h,{cache:'no-store'}).then(function (r) { m.textContent = r.ok ? 'Готово. Вернитесь в приложение — эту вкладку можно закрыть.' : 'Вход отклонён: неверный или устаревший запрос. Нажмите «Войти» в приложении ещё раз.'; });
     } else {
       m.textContent = 'Не удалось получить доступ. ' + (location.search || h || '');
     }
@@ -207,6 +204,7 @@ struct RangeCap {
     var max: Double
     var step: Double
     var unit: String
+    var relativeOnly = false
 }
 
 struct ModeCap {
@@ -248,7 +246,11 @@ func ageText(_ secs: Double) -> String {
     return "давно"
 }
 
-func dnum(_ a: Any?) -> Double? { return (a as? NSNumber)?.doubleValue }
+func dnum(_ a: Any?) -> Double? {
+    if let n = a as? NSNumber { return n.doubleValue.isFinite ? n.doubleValue : nil }
+    if let raw = a as? String,let n = Double(raw.replacingOccurrences(of:",",with:".")),n.isFinite { return n }
+    return nil
+}
 
 /// цвет из тона (0–360), насыщенности и яркости (0–1) в число RGB
 func rgbInt(h: Double, s: Double, v: Double) -> Int {
@@ -305,6 +307,7 @@ struct Dev: Identifiable {
     var toggles: [ToggleCap] = []
     var color: ColorCap?
     var props: [Prop] = []
+    var reportedMetrics = Set<String>()
     var others: [OtherCap] = []
     var rawCaps: [String] = []
 
@@ -331,7 +334,7 @@ struct Dev: Identifiable {
                 let st = dnum(rng["precision"]) ?? 1
                 let unit = params["unit"] as? String ?? ""
                 let u = unit.contains("percent") ? "%" : (unit.contains("temperature") ? "°" : "")
-                ranges.append(RangeCap(instance: inst, value: dnum(state?["value"]) ?? lo, min: lo, max: hi, step: st > 0 ? st : 1, unit: u))
+                ranges.append(RangeCap(instance: inst, value: dnum(state?["value"]) ?? lo, min: lo, max: hi, step: st > 0 ? st : 1, unit: u, relativeOnly: inst == "volume" && (params["random_access"] as? Bool) == false))
             } else if t == "devices.capabilities.mode" {
                 var vals: [String] = []
                 for m in params["modes"] as? [[String: Any]] ?? [] {
@@ -372,16 +375,27 @@ struct Dev: Identifiable {
                 others.append(OtherCap(type: t, instance: inst, title: nm.isEmpty ? "Кнопка" : nm))
             }
         }
-        if isStation { on = nil }
+        if isStation {
+            on = nil
+            modes.removeAll { $0.values.isEmpty || $0.instance.isEmpty }
+            toggles.removeAll { $0.instance.isEmpty }
+        }
         if !isStation, color != nil {
             color?.scenes.removeAll { $0 == "inactive" }
             if color?.scene == "inactive" { color?.scene = ""; color?.current = "" }
         }
         for p in raw["properties"] as? [[String: Any]] ?? [] {
-            let state = p["state"] as? [String: Any]
-            if let inst = state?["instance"] as? String, let v = dnum(state?["value"]) {
-                props.append(Prop(instance: inst, value: v, updated: dnum(p["last_updated"]) ?? 0))
+            let state = p["state"] as? [String: Any] ?? [:]
+            let params = p["parameters"] as? [String:Any] ?? [:]
+            guard let inst = (state["instance"] ?? params["instance"]) as? String else { continue }
+            reportedMetrics.insert(inst)
+            guard var value = dnum(state["value"]) else { continue }
+            if inst == "temperature",let unit = params["unit"] as? String,unit.contains("fahrenheit") {
+                value = (value-32)*5/9
             }
+            var stamp = dnum(p["last_updated"] ?? state["last_updated"]) ?? 0
+            if stamp > 100000000000 { stamp /= 1000 }
+            props.append(Prop(instance:inst,value:value,updated:stamp))
         }
     }
 
@@ -389,8 +403,10 @@ struct Dev: Identifiable {
     /// Яндекс Станция (колонка), но не ТВ Станция
     var isStation: Bool {
         let n = name.lowercased()
-        if kind.hasPrefix("media_device.tv") || n.contains("тв") { return false }
-        return kind.hasPrefix("smart_speaker") || n.contains("станци")
+        if kind.hasPrefix("media_device.tv") { return false }
+        if kind.hasPrefix("smart_speaker") { return true }
+        if n.split(whereSeparator:{ !$0.isLetter }).contains("тв") { return false }
+        return n.contains("станци")
     }
     /// у станций: включена ли световая сцена подсветки
     var stationLight: String? {
@@ -400,6 +416,12 @@ struct Dev: Identifiable {
     var isKettle: Bool { return kind.contains("kettle") || name.lowercased().contains("чайник") }
     var bright: RangeCap? { return ranges.first { $0.instance == "brightness" } }
     var target: RangeCap? { return ranges.first { $0.instance == "temperature" } }
+    mutating func addMissing(_ extra:[Prop]) {
+        for p in extra where !props.contains(where:{ $0.instance == p.instance }) { props.append(p) }
+    }
+    var roomSensor:Bool {
+        !isKettle && !["kitchen","cleaning","meter"].contains(cat) && !kind.contains("water_heater")
+    }
     var curTemp: Double? { return props.first { $0.instance == "temperature" }?.value }
     /// сколько секунд назад устройство сообщало температуру
     var tempAge: Double? {
@@ -1379,6 +1401,7 @@ final class HomeModel: ObservableObject {
         server.onToken = { [weak self] t in self?.accept(t) }
         server.onFail = { [weak self] msg in
             self?.waiting = false
+            self?.server.expectedState = ""
             self?.error = msg
         }
         loadHistory()
@@ -1863,28 +1886,35 @@ final class HomeModel: ObservableObject {
     }
 
     func login() {
+        guard !waiting else { return }
+        guard !clientID.isEmpty else { error = "В этой тестовой сборке вход через Яндекс ID ещё не настроен."; return }
         error = nil
-#if os(macOS)
+        showManual = false
         let state = UUID().uuidString
         server.expectedState = state
-        let ru = redirectURI.addingPercentEncoding(withAllowedCharacters: .alphanumerics) ?? redirectURI
-        let started = server.start { [weak self] in
-            // браузер открываем только когда приёмник готов принимать ответ
-            if self?.waiting == true,
-               let u = URL(string: "https://oauth.yandex.ru/authorize?response_type=token&client_id=\(clientID)&redirect_uri=\(ru)&state=\(state)") {
-                NSWorkspace.shared.open(u)
-            }
-        }
-        guard started else {
-            waiting = false
-            error = "Не удалось запустить приёмник входа: порт \(loopPort) занят другой программой. Закройте её и повторите или вставьте токен вручную ниже."
-            return
-        }
+        var auth = URLComponents(string:"https://oauth.yandex.ru/authorize")!
+        auth.queryItems = [URLQueryItem(name:"response_type",value:"token"),
+                           URLQueryItem(name:"client_id",value:clientID),
+                           URLQueryItem(name:"redirect_uri",value:redirectURI),
+                           URLQueryItem(name:"state",value:state)]
+        guard let url = auth.url else { return }
         waiting = true
-#else
-        PhoneLogin.shared.begin(self)
-#endif
+        let started = server.start { [weak self] in
+            guard let self, self.waiting else { return }
+            #if os(macOS)
+            if !NSWorkspace.shared.open(url) { self.cancelLogin("Не удалось открыть браузер") }
+            #else
+            PhoneLogin.shared.begin(self,url:url)
+            #endif
+        }
+        if !started { cancelLogin("Не удалось начать вход. Закройте другие окна входа и повторите попытку.") }
+    }
 
+    func cancelLogin(_ message:String? = nil) {
+        server.expectedState = ""
+        waiting = false
+        server.stop()
+        error = message
     }
 
     /// Запасной способ входа: пользователь сам вставляет токен (или адрес с access_token).
@@ -1899,6 +1929,7 @@ final class HomeModel: ObservableObject {
         Keychain.set(nil)
         token = nil
         rooms = []
+        climateDetails.removeAll()
         scenarios = []
         error = nil
         showSettings = false
@@ -1993,9 +2024,12 @@ final class HomeModel: ObservableObject {
 
     /// свежее состояние одного устройства
     func pollDevice(_ id: String) {
+        let session = token
         api("GET", "/devices/" + id, nil) { [weak self] code, json in
-            guard let s = self, code == 200, let j = json, let old = s.device(id) else { return }
+            guard let s = self, s.token == session, code == 200, let j = json, let old = s.device(id) else { return }
             var d = Dev(raw: j)
+            d.id = id
+            d.type = old.type
             d.roomID = old.roomID
             d.hhID = old.hhID
             d.name = old.name
@@ -2032,13 +2066,43 @@ final class HomeModel: ObservableObject {
         if let c = d.color, c.model.isEmpty, !c.hasTK, c.scenes.isEmpty { d.color = nil }
     }
 
+    var climateDetails:[String:(Date,[Prop])] = [:]
+    func queryMissingClimate() {
+        guard let session = token else { return }
+        let now = Date()
+        let keys:Set<String> = ["temperature","humidity","co2_level"]
+        for d in allDevices where d.online && d.roomSensor {
+            let missing = keys.intersection(d.reportedMetrics).subtracting(d.props.map(\.instance))
+            let sensor = d.kind.hasPrefix("sensor") || d.kind.hasPrefix("smart_speaker") || d.cat == "climate"
+            guard !missing.isEmpty || (sensor && d.props.isEmpty) else { continue }
+            if let last = climateDetails[d.id],now.timeIntervalSince(last.0) < 300 { continue }
+            climateDetails[d.id] = (now,[])
+            api("GET","/devices/"+d.id,nil) { [weak self] code,json in
+                guard let self, self.token == session,code == 200,let json,
+                      json["id"] as? String == d.id,self.device(d.id)?.online == true else { return }
+                let detail = Dev(raw:json)
+                guard detail.online else { return }
+                let extra = detail.props.filter { keys.contains($0.instance) }
+                self.climateDetails[d.id] = (now,extra)
+                self.mutate(d.id) { $0.addMissing(extra) }
+            }
+        }
+    }
+
     func parse(_ j: [String: Any]) {
         let now = Date()
         pending = pending.filter { $0.value.0 > now }
         var byRoom: [String: [Dev]] = [:]
         var observed: [Dev] = []
+        var membership:[String:String] = [:]
+        for room in j["rooms"] as? [[String:Any]] ?? [] {
+            guard let roomID = room["id"] as? String else { continue }
+            for id in room["devices"] as? [String] ?? [] { membership[id] = roomID }
+        }
         for r in j["devices"] as? [[String: Any]] ?? [] {
             var d = Dev(raw: r)
+            if d.roomID.isEmpty,let room = membership[d.id] { d.roomID = room }
+            if d.online, let cache = climateDetails[d.id],now.timeIntervalSince(cache.0) < 300 { d.addMissing(cache.1) }
             observed.append(d)
             strip(&d)
             applyPending(&d)
@@ -2076,6 +2140,7 @@ final class HomeModel: ObservableObject {
         households = hhs
         if !hhs.contains(where: { $0.id == hh }) { hh = hhs.first?.id ?? "" }
         rooms = out
+        if tab == 3 { queryMissingClimate() }
         var sc: [Scen] = []
         for s in j["scenarios"] as? [[String: Any]] ?? [] {
             if let id = s["id"] as? String, let n = s["name"] as? String { sc.append(Scen(id: id, name: n)) }
@@ -2193,6 +2258,8 @@ final class HomeModel: ObservableObject {
         let kind = parts[0]
         let arg = parts.count > 1 ? parts[1] : ""
         let lit = litCount
+        if ["temp","hum","co2","dev"].contains(kind), !allDevices.contains(where:{$0.id == arg}) { return nil }
+        if kind == "lights", !allDevices.contains(where:{$0.cat == "light"}) { return nil }
         switch kind {
         case "home":
             if arg == "count" { return (lit > 0 ? "house.fill" : "house", lit > 0 ? String(lit) : "") }
@@ -2480,6 +2547,12 @@ final class HomeModel: ObservableObject {
         if !list.isEmpty { send(list) }
     }
 
+    func adjustVolume(_ id:String,by delta:Double) {
+        guard let d = device(id),d.online,let r = d.ranges.first(where:{$0.instance == "volume"}),r.relativeOnly else { return }
+        let state:[String:Any] = ["instance":"volume","value":delta,"relative":true]
+        let action:[String:Any] = ["type":"devices.capabilities.range","state":state]
+        send([["id":id,"actions":[action]]],retry:false)
+    }
     func setRange(_ id: String, _ instance: String, _ v: Double) {
         hold(id, "r." + instance) { d in
             for i in d.ranges.indices where d.ranges[i].instance == instance { d.ranges[i].value = v }
@@ -2507,7 +2580,7 @@ final class HomeModel: ObservableObject {
         hold(id, "color") { d in
             d.color?.rgb = rgb
             d.color?.current = "rgb"
-            d.on = true
+            if d.on != nil { d.on = true }
         }
         if model == "hsv" {
             sendCap(id, ["type": "devices.capabilities.color_setting",
@@ -2521,7 +2594,7 @@ final class HomeModel: ObservableObject {
         hold(id, "color") { d in
             d.color?.tk = k
             d.color?.current = "temperature_k"
-            d.on = true
+            if d.on != nil { d.on = true }
         }
         sendCap(id, ["type": "devices.capabilities.color_setting", "state": ["instance": "temperature_k", "value": Int(k)]])
     }
@@ -2530,7 +2603,7 @@ final class HomeModel: ObservableObject {
         hold(id, "color") { d in
             d.color?.scene = s
             d.color?.current = "scene"
-            d.on = true
+            if d.on != nil { d.on = true }
         }
         sendCap(id, ["type": "devices.capabilities.color_setting", "state": ["instance": "scene", "value": s]])
     }
@@ -2608,6 +2681,7 @@ final class HomeModel: ObservableObject {
     func openDetail(_ id: String) {
         openWork?.cancel()
         quickID = nil
+        if device(id)?.isStation == true { pollDevice(id) }
         withAnimation(.easeInOut(duration: 0.22)) { detailID = id }
     }
 
@@ -3675,6 +3749,10 @@ func tileBits(_ d: Dev) -> [Bit] {
         if let s = d.stationLight {
             return [Bit(dot: sceneColors(s)[0], text: "Подсветка: " + (s == "night" ? "Ночник" : sceneTitle(s)))]
         }
+        if d.toggles.contains(where:{$0.instance == "mute" && $0.value}) { return [Bit(sym:"speaker.slash.fill",text:"Без звука")] }
+        if let v = d.ranges.first(where:{$0.instance == "volume" && !$0.relativeOnly}) {
+            return [Bit(sym:"speaker.wave.2.fill",text:"Громкость " + Dev.num(v.value) + v.unit)]
+        }
         return [Bit(sym: "hifispeaker.fill", text: "Умная колонка")]
     }
     if d.on == true {
@@ -4342,7 +4420,14 @@ struct RangeControl: View {
         let key = d.id + "." + r.instance
         let cur = m.draft[key] ?? r.value
         VStack(alignment: .leading, spacing: 10) {
-            if r.instance == "temperature" || r.instance == "channel" {
+            if r.relativeOnly {
+                HStack {
+                    Label("Громкость",systemImage:"speaker.wave.2.fill")
+                    Spacer()
+                    Button("Тише"){ m.adjustVolume(d.id,by:-r.step) }
+                    Button("Громче"){ m.adjustVolume(d.id,by:r.step) }
+                }.buttonStyle(.bordered)
+            } else if r.instance == "temperature" || r.instance == "channel" {
                 SectionLabel(symbol: rangeSymbol(r.instance), title: rangeTitle(d, r.instance), value: nil)
                 HStack(spacing: 14) {
                     Button(action: { m.setRange(d.id, r.instance, Swift.max(r.min, r.value - r.step)) }) {
@@ -4542,6 +4627,26 @@ struct ModeControl: View {
     }
 }
 
+struct StationVolume:View {
+    let d:Dev
+    let r:RangeCap
+    @ObservedObject var m:HomeModel
+    func set(_ v:Double) {
+        let stepped = r.min + ((v-r.min)/r.step).rounded()*r.step
+        m.setRange(d.id,"volume",max(r.min,min(r.max,stepped)))
+    }
+    var body:some View {
+        VStack {
+            RangeControl(d:d,r:r,m:m)
+            HStack {
+                Button { set(r.value-r.step) } label: { Label("Тише",systemImage:"speaker.minus") }.disabled(r.value <= r.min)
+                Spacer()
+                Button { set(r.value+r.step) } label: { Label("Громче",systemImage:"speaker.plus") }.disabled(r.value >= r.max)
+            }.buttonStyle(.bordered)
+        }
+    }
+}
+
 struct DeviceControls: View {
     let d: Dev
     @ObservedObject var m: HomeModel
@@ -4557,7 +4662,9 @@ struct DeviceControls: View {
                     ModeControl(d: d, mc: mc, m: m)
                 }
                 ForEach(d.ranges, id: \.instance) { r in
-                    RangeControl(d: d, r: r, m: m)
+                    if d.isStation && r.instance == "volume" && !r.relativeOnly {
+                        StationVolume(d:d,r:r,m:m)
+                    } else { RangeControl(d: d, r: r, m: m) }
                 }
                 // цвет и белый свет нужны реже — внизу
                 if let c = d.color, !c.model.isEmpty || c.hasTK {
@@ -4611,7 +4718,7 @@ struct DeviceControls: View {
                 }
                 .card()
             }
-            if d.online && d.on == nil && d.ranges.isEmpty && d.modes.isEmpty && d.toggles.isEmpty && d.color == nil
+            if d.online && d.on == nil && d.props.isEmpty && d.ranges.isEmpty && d.modes.isEmpty && d.toggles.isEmpty && d.color == nil
                 && d.others.filter({ $0.isButton }).isEmpty {
                 NoControlsCard(d: d, m: m)
             }
@@ -4873,6 +4980,7 @@ struct DetailView: View {
                             if let a = accentOf(d) { SoftLight(color: a) }
                         })
                     }
+                    if d.isStation { StationScenes(model:m,station:d) }
                     DeviceControls(d: d, m: m)
                 }
                 .padding(.horizontal, 16).padding(.bottom, 20).padding(.top, 2)
@@ -5468,7 +5576,7 @@ struct StatsPage: View {
         for d in m.allDevices where !d.isKettle {
             for inst in HomeModel.tracked {
                 let k = d.id + "|" + inst
-                if d.props.contains(where: { $0.instance == inst }) || m.history[k] != nil {
+                if d.props.contains(where: { $0.instance == inst }) || (d.reportedMetrics.contains(inst) && m.history[k] != nil) {
                     out.append(Series(id: k, dev: d, inst: inst, points: m.history[k] ?? []))
                 }
             }
@@ -5484,7 +5592,11 @@ struct StatsPage: View {
         ScrollView {
             VStack(alignment: .leading, spacing: 12) {
                 ClimateMap(rooms:m.scopedRooms)
-                HomeReport(model:m)
+                HomeReport(model:m).id(m.hh)
+                if list.isEmpty && !m.allDevices.contains(where: { $0.on != nil }) {
+                    Text("Нет доступных показаний").foregroundStyle(.secondary)
+                }
+                if !list.isEmpty {
                 HStack(spacing: 6) {
                     ForEach(0..<4) { i in
                         Button(action: { m.statsPeriod = i }) {
@@ -5499,13 +5611,6 @@ struct StatsPage: View {
                 }
                 StatsNav(m: m)
                 if m.showPicker { StatsPicker(m: m) }
-                if list.isEmpty {
-                    VStack(spacing: 8) {
-                        Image(systemName: "chart.xyaxis.line").font(.system(size: 34)).foregroundColor(.secondary)
-                        Text("Нет датчиков температуры, влажности или воздуха").font(.system(size: 13)).foregroundColor(.secondary)
-                    }
-                    .frame(maxWidth: .infinity).padding(.top, 50)
-                } else {
                     // комната → датчик → графики
                     ForEach(m.scopedRooms) { r in
                         let ids = Set(r.devices.map { $0.id })
@@ -5531,13 +5636,13 @@ struct StatsPage: View {
                             }
                         }
                     }
-                    Text("Яндекс не хранит историю показаний, поэтому приложение копит её сам — раз в 5 минут, пока оно запущено. История хранится без ограничения по сроку: свежие две недели подробно, более старое — с шагом 30 минут.")
+                    Text("Яндекс не хранит историю показаний, поэтому приложение копит её само — раз в 5 минут, пока оно запущено. История хранится без ограничения по сроку: свежие две недели подробно, более старое — с шагом 30 минут.")
                         .font(.system(size: 11)).foregroundColor(.secondary).fixedSize(horizontal: false, vertical: true)
                         .padding(.horizontal, 4)
                 }
             }
             .padding(.horizontal, 16).padding(.top, 2).padding(.bottom, 20)
-        }
+        }.onAppear { m.queryMissingClimate() }
     }
 }
 
@@ -5756,7 +5861,7 @@ struct SettingsView: View {
                             Section("Дом") {
                                 Button("Значок дома") { m.addBar("home") }
                                 Button("Значок и сколько включено") { m.addBar("home:count") }
-                                Button("Сколько горит света") { m.addBar("lights") }
+                                if m.allDevices.contains(where:{$0.cat == "light"}) { Button("Сколько горит света") { m.addBar("lights") } }
                             }
                             if !m.tempSources.isEmpty {
                                 Section("Температура") {
@@ -5798,20 +5903,7 @@ struct SettingsView: View {
                     .card()
 #endif
 
-                    SectionTitle(text: "Процессы и уведомления", symbol: "bell.badge")
-                    VStack(spacing: 0) {
-#if os(macOS)
-                        SetRow(symbol: "flame.fill", tint: heatOrange, title: "Показывать процесс в строке меню",
-                               sub: "Нагрев чайника и уборка — с анимацией и градусами",
-                               get: { m.barBusy }, set: { m.barBusy = $0 })
-                        Divider().padding(.leading, 42)
-#endif
-
-                        SetRow(symbol: "bell.fill", tint: Color(red: 1, green: 0.42, blue: 0.45), title: "Звук, когда чайник готов", sub: nil,
-                               get: { m.doneSound }, set: { m.doneSound = $0 })
-                    }
-                    .card()
-
+                    ProcessPreferences(m:m)
                     SectionTitle(text: "Отображение", symbol: "macwindow")
                     VStack(spacing: 0) {
 #if os(macOS)
@@ -5940,16 +6032,13 @@ struct LoginView: View {
                 Image(systemName: "house.fill").font(.system(size: 40)).foregroundColor(.white)
             }
             Text("Умный дом Яндекса").font(.system(size: 20, weight: .bold))
-            Text("Войдите через Яндекс один раз. Приложение получит доступ только к устройствам и сценариям.")
+            Text("Войдите на странице Яндекса и разрешите доступ к устройствам и сценариям своего дома.")
                 .font(.system(size: 13)).foregroundColor(.secondary).multilineTextAlignment(.center).padding(.horizontal, 40)
             if let e = m.error {
                 Text(e).font(.system(size: 12)).foregroundColor(.orange)
             }
-            #if os(iOS)
-            PhoneClientField()
-            #endif
-            Button(action: { m.login() }) {
-                Text(m.waiting ? "Жду подтверждения в браузере…" : "Войти через Яндекс")
+            Button(action: { if m.waiting { m.cancelLogin() } else { m.login() } }) {
+                Text(m.waiting ? "Отменить вход" : "Войти через Яндекс ID")
                     .font(.system(size: 14, weight: .semibold)).foregroundColor(Color.white)
                     .padding(.horizontal, 24).padding(.vertical, 11)
                     .background(Capsule().fill(purple))

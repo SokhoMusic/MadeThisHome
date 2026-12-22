@@ -159,8 +159,10 @@ struct Extras: View {
             Text("Удерживайте название комнаты для выбора цвета. Нажмите на значок фото для фона комнаты или обложки сценария. Удерживайте плитку для выбора значка и цвета. Перетащите её на другую плитку в той же комнате или в избранном.").font(.caption).foregroundStyle(.secondary)
             #if os(iOS)
             Toggle("Тактильный отклик",isOn:$m.look.haptics)
-            Divider()
-            AwaySettings(model:m)
+            if m.allDevices.contains(where:{$0.kind.hasPrefix("light") && $0.on != nil}) || ud.object(forKey:"exitLights") != nil {
+                Divider()
+                AwaySettings(model:m)
+            }
             #else
             DesktopSettings(model:m)
             #endif
@@ -244,6 +246,32 @@ struct IconChoice: View {
             #else
             if !problem.isEmpty { Text(problem).foregroundStyle(.secondary).font(.caption) }
             #endif
+        }
+    }
+}
+
+struct ProcessPreferences:View {
+    @ObservedObject var m:HomeModel
+    var body:some View {
+        let kettle = m.allDevices.contains(where:{$0.isKettle})
+        #if os(macOS)
+        let visible = kettle || m.allDevices.contains(where:{$0.isProcess})
+        #else
+        let visible = kettle
+        #endif
+        if visible {
+            SectionTitle(text:"Процессы и уведомления",symbol:"bell.badge")
+            VStack(spacing:0) {
+                #if os(macOS)
+                SetRow(symbol:"flame.fill",tint:heatOrange,title:"Показывать процесс в строке меню",sub:nil,
+                       get:{ m.barBusy },set:{ m.barBusy = $0 })
+                if kettle { Divider().padding(.leading,42) }
+                #endif
+                if kettle {
+                    SetRow(symbol:"bell.fill",tint:.orange,title:"Звук, когда чайник готов",sub:nil,
+                           get:{ m.doneSound },set:{ m.doneSound = $0 })
+                }
+            }.card()
         }
     }
 }
