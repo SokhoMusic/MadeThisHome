@@ -131,39 +131,63 @@ struct RoomPhoto: ViewModifier {
             InteriorBackground(room:interior,blurAmount:blurAmount)
         }
     }
+    private func choice(_ key:String, _ title:String) -> some View {
+        let selected = backgroundChoice == key
+        return Button { choose(key) } label: {
+            HStack(spacing:6) {
+                Image(systemName:selected ? "checkmark.circle.fill" : "circle")
+                    .foregroundStyle(selected ? Color.accentColor : Color.secondary)
+                Text(title).font(.subheadline).multilineTextAlignment(.leading)
+                Spacer(minLength:0)
+            }
+            .padding(.horizontal,10).frame(maxWidth:.infinity,minHeight:44)
+            .background((selected ? Color.accentColor : Color.secondary).opacity(selected ? 0.16 : 0.08),
+                        in:RoundedRectangle(cornerRadius:12))
+            .contentShape(Rectangle())
+        }.buttonStyle(.plain)
+        .accessibilityAddTraits(selected ? .isSelected : [])
+    }
+
     private var options:some View {
-        VStack(alignment:.leading,spacing:14) {
+        VStack(alignment:.leading,spacing:12) {
             HStack {
                 Text("Фон комнаты").font(.headline)
                 Spacer()
                 Button("Готово") { editing = false }
             }
-            Picker("Фон",selection:Binding(get:{backgroundChoice},set:{choose($0)})) {
-                Text("Без фона").tag("off")
-                Text("Авто · " + Interior.match(roomName).title).tag("auto")
-                ForEach(Interior.allCases,id:\.rawValue) { item in
-                    Text(item.title).tag(String(item.rawValue))
+            ScrollView {
+                VStack(alignment:.leading,spacing:12) {
+                    LazyVGrid(columns:[GridItem(.adaptive(minimum:130),spacing:8)],spacing:8) {
+                        choice("off","Без фона")
+                        choice("auto","Авто · " + Interior.match(roomName).title)
+                        ForEach(Interior.allCases,id:\.rawValue) { item in
+                            choice(String(item.rawValue),item.title)
+                        }
+                        if photo != nil { choice("photo","Своё фото") }
+                    }
+                    if seasonal || showPhoto {
+                        backdrop.frame(height:116).allowsHitTesting(false).accessibilityHidden(true)
+                        HStack {
+                            Text("Размытие")
+                            Spacer()
+                            Text(String(Int(blurAmount * 5)) + "%").monospacedDigit()
+                        }
+                        Slider(value:$blurAmount,in:0...20,step:1).accessibilityLabel("Размытие фона")
+                            .accessibilityValue(String(Int(blurAmount * 5)) + "%")
+                            .onChange(of:blurAmount) { _,value in ud.set(value,forKey:blurKey) }
+                    }
+                    PhotosPicker(selection:$selection,matching:.images) {
+                        Label(photo == nil ? "Выбрать фото" : "Заменить фото",systemImage:"photo")
+                    }
+                    if photo != nil {
+                        Button("Удалить своё фото",role:.destructive) { removePhoto() }
+                    }
                 }
-                if photo != nil { Text("Своё фото").tag("photo") }
-            }.pickerStyle(.menu)
-            if seasonal || showPhoto {
-                backdrop.frame(height:116)
-                HStack {
-                    Text("Размытие")
-                    Spacer()
-                    Text(String(Int(blurAmount * 5)) + "%").monospacedDigit()
-                }
-                Slider(value:$blurAmount,in:0...20,step:1).accessibilityLabel("Размытие фона")
-                    .accessibilityValue(String(Int(blurAmount * 5)) + "%")
-                    .onChange(of:blurAmount) { _,value in ud.set(value,forKey:blurKey) }
             }
-            PhotosPicker(selection:$selection,matching:.images) {
-                Label(photo == nil ? "Выбрать фото" : "Заменить фото",systemImage:"photo")
-            }
-            if photo != nil {
-                Button("Удалить своё фото",role:.destructive) { removePhoto() }
-            }
-        }.padding().frame(width:290)
+        }.padding()
+        #if os(macOS)
+        .frame(width:380,height:570)
+        #endif
     }
     @State var selection: PhotosPickerItem?
     @State var photo: CGImage?
@@ -180,7 +204,7 @@ struct RoomPhoto: ViewModifier {
     }
     func body(content:Content) -> some View {
         content.padding((showPhoto || seasonal) && !cover ? 10 : 0)
-            .background { backdrop }
+            .background { backdrop.allowsHitTesting(false).accessibilityHidden(true) }
             .overlay(alignment:.topTrailing) {
                 HStack(spacing:4) {
                     if cover {
@@ -189,12 +213,20 @@ struct RoomPhoto: ViewModifier {
                         }
                         PhotosPicker(selection:$selection,matching:.images) { Image(systemName:"photo").padding(5) }.accessibilityLabel("Обложка сценария")
                     } else {
-                        Button { editing = true } label: { Image(systemName:"photo").padding(6) }
-                            .accessibilityLabel("Фон и размытие комнаты")
-                            .popover(isPresented:$editing) {
-                                options.buttonStyle(.automatic).foregroundStyle(.primary)
-                                    .presentationCompactAdaptation(.popover)
-                            }
+                        Button { editing = true } label: {
+                            Image(systemName:"photo").frame(width:40,height:40).contentShape(Rectangle())
+                        }
+                        .accessibilityLabel("Фон и размытие комнаты")
+                        #if os(iOS)
+                        .sheet(isPresented:$editing) {
+                            options.buttonStyle(.automatic).foregroundStyle(.primary)
+                                .presentationDragIndicator(.visible)
+                        }
+                        #else
+                        .popover(isPresented:$editing) {
+                            options.buttonStyle(.automatic).foregroundStyle(.primary)
+                        }
+                        #endif
                     }
                 }.buttonStyle(.plain).foregroundStyle(.secondary).padding(4).background(.thinMaterial,in:Capsule()).padding(2)
             }
