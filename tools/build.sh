@@ -18,8 +18,10 @@ iconutil -c icns build/AppIcon.iconset -o build/AppIcon.icns
 python3 tools/project.py
 xcodegen generate --spec project.json
 runbuild() {
+  local opt="-O"
+  if [ "${HOME_TEST:-}" = true ]; then opt="-Onone"; fi
   xcodebuild -project MadeThisHome.xcodeproj -scheme "$1" -configuration Release -destination "generic/platform=$2" \
-    -derivedDataPath "$PWD/build/Derived" CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO ONLY_ACTIVE_ARCH=NO build
+    -derivedDataPath "$PWD/build/Derived" CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO ONLY_ACTIVE_ARCH=NO SWIFT_OPTIMIZATION_LEVEL="$opt" build
 }
 work=$(mktemp -d)
 products="$PWD/build/Derived/Build/Products"
@@ -35,6 +37,9 @@ mac="$products/Release/MadeThisHome.app"
 ext="$mac/Contents/PlugIns/DesktopWidget.appex"
 test -x "$ext/Contents/MacOS/DesktopWidget"
 codesign --force --deep --sign - "$mac/Contents/Frameworks/Sparkle.framework"
+if [ -z "${MAC_GROUP:-}" ]; then
+  /usr/libexec/PlistBuddy -c 'Delete :com.apple.security.application-groups' build/DesktopWidget.entitlements
+fi
 codesign --force --sign - --entitlements build/DesktopWidget.entitlements "$ext"
 if [ -n "${MAC_GROUP:-}" ]; then
   codesign --force --sign - --entitlements build/Desktop.entitlements "$mac"

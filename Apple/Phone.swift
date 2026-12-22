@@ -4,6 +4,7 @@ import AuthenticationServices
 
 @main
 struct Phone: App {
+    init() { _ = Departure.shared }
     @StateObject private var model = HomeModel()
     @Environment(\.scenePhase) private var phase
     var body: some Scene {
@@ -70,6 +71,129 @@ final class PhoneLogin: NSObject, ASWebAuthenticationPresentationContextProvidin
         session = web
         model.waiting = web.start()
         if !model.waiting { session = nil; model.error = "Не удалось открыть вход" }
+    }
+}
+#endif
+
+#if os(iOS)
+import ActivityKit
+import CoreLocation
+
+@MainActor
+enum LiveMonitor {
+    static func refresh(_ devices:[Dev]) {
+        guard ActivityAuthorizationInfo().areActivitiesEnabled else { return }
+        let current = Activity<ProcessAttributes>.activities
+        for activity in current where !devices.contains(where: { $0.id == activity.attributes.id }) {
+            Task { await activity.end(nil,dismissalPolicy:.immediate) }
+        }
+        for d in devices {
+            let percent = d.props.first { ["progress","program_progress","cleaning_progress"].contains($0.instance) }?.value
+            let f = d.progress ?? percent.map { min(1,max(0,$0/100)) }
+            let status = d.statusLine ?? "Работает"
+            let detail = status + (f.map { " · \(Int($0*100))%" } ?? "")
+            let state = ProcessAttributes.ContentState(detail:detail,fraction:f)
+            let content = ActivityContent(state:state,staleDate:Date().addingTimeInterval(90))
+            if let a = current.first(where:{ $0.attributes.id == d.id }) {
+                if a.content.state != state || (a.content.staleDate?.timeIntervalSinceNow ?? 0)<40 {
+                    Task { await a.update(content) }
+                }
+            } else if UIApplication.shared.applicationState == .active {
+                let info = ProcessAttributes(id:d.id,name:d.name,symbol:d.symbol)
+                _ = try? Activity.request(attributes:info,content:content,pushType:nil)
+            }
+        }
+    }
+}
+
+final class Departure: NSObject, CLLocationManagerDelegate, ObservableObject {
+    static let shared = Departure()
+    let manager = CLLocationManager()
+    @Published var note = UserDefaults.standard.string(forKey:"zoneNote") ?? "Отключено" {
+        didSet { ud.set(note,forKey:"zoneNote") }
+    }
+    var pending = false
+    override init() {
+        super.init()
+        manager.delegate = self
+        manager.desiredAccuracy = kCLLocationAccuracyHundredMeters
+    }
+    func start(_ ids:[String]) {
+        guard !ids.isEmpty,CLLocationManager.isMonitoringAvailable(for:CLCircularRegion.self) else {
+            note = "Для настройки нужны лампы и доступ к геопозиции"; return
+        }
+        stop()
+        ud.set(ids,forKey:"exitLights")
+        pending = true
+        switch manager.authorizationStatus {
+        case .notDetermined: manager.requestWhenInUseAuthorization()
+        case .authorizedWhenInUse: manager.requestAlwaysAuthorization()
+        default: locationManagerDidChangeAuthorization(manager)
+        }
+    }
+    func locationManagerDidChangeAuthorization(_ manager:CLLocationManager) {
+        if manager.authorizationStatus == .denied || manager.authorizationStatus == .restricted {
+            stop(); note = "Геопозиция недоступна"; return
+        }
+        guard pending else { return }
+        if manager.authorizationStatus == .authorizedAlways {
+            note = "Определяем адрес…"
+            manager.requestLocation()
+        } else if manager.authorizationStatus == .authorizedWhenInUse {
+            note = "Разрешите геопозицию «Всегда» и повторите настройку"
+        }
+    }
+    func locationManager(_ manager:CLLocationManager,didUpdateLocations locations:[CLLocation]) {
+        guard pending else { return }
+        pending = false
+        guard let point = locations.last,point.horizontalAccuracy >= 0,point.horizontalAccuracy <= 100,
+              abs(point.timestamp.timeIntervalSinceNow)<60 else { note = "Недостаточная точность. Повторите настройку.";return }
+        let region = CLCircularRegion(center:point.coordinate,radius:200,identifier:"homeExit")
+        region.notifyOnEntry = false
+        region.notifyOnExit = true
+        manager.startMonitoring(for:region)
+    }
+    func locationManager(_ manager:CLLocationManager,didStartMonitoringFor region:CLRegion) {
+        if region.identifier == "homeExit" { note = "Включено · радиус 200 м" }
+    }
+    func locationManager(_ manager:CLLocationManager,monitoringDidFailFor region:CLRegion?,withError error:Error) { note = error.localizedDescription }
+    func locationManager(_ manager:CLLocationManager,didFailWithError error:Error) { note = error.localizedDescription }
+    func stop() {
+        pending = false
+        for region in manager.monitoredRegions where region.identifier == "homeExit" { manager.stopMonitoring(for:region) }
+        ud.removeObject(forKey:"exitLights")
+        note = "Отключено"
+    }
+    func locationManager(_ manager:CLLocationManager,didExitRegion region:CLRegion) {
+        guard region.identifier=="homeExit",manager.authorizationStatus == .authorizedAlways,
+              let ids = ud.stringArray(forKey:"exitLights"),!ids.isEmpty else { return }
+        let task = UIApplication.shared.beginBackgroundTask(withName:"Lights off")
+        Task { @MainActor in
+            defer { if task != .invalid { UIApplication.shared.endBackgroundTask(task) } }
+            var count = 0
+            for id in ids {
+                guard ud.stringArray(forKey:"exitLights")?.contains(id) == true else { break }
+                do { try await QuickAccess.run(id,power:false); count += 1 } catch { continue }
+            }
+            self.note = "Последний выход · выключено \(count) из \(ids.count)"
+        }
+    }
+}
+struct AwaySettings: View {
+    @ObservedObject var model: HomeModel
+    @ObservedObject var location = Departure.shared
+    @State var confirm = false
+    var lamps: [Dev] { model.allDevices.filter { $0.kind.hasPrefix("light") && $0.on != nil } }
+    var body: some View {
+        VStack(alignment:.leading,spacing:8) {
+            Text("Свет при уходе").bold()
+            Text(location.note).font(.caption).foregroundStyle(.secondary)
+            Button("Запомнить это место как дом") { confirm = true }
+                .confirmationDialog("Выключать свет при выходе за 200 м от этого места, даже если дома кто-то есть?",isPresented:$confirm,titleVisibility:.visible) {
+                    Button("Включить для \(lamps.count) ламп") { location.start(lamps.map(\.id)) }
+                } message: { Text(lamps.map(\.name).joined(separator:", ")) }
+            Button("Отключить и забыть адрес",role:.destructive) { location.stop() }
+        }
     }
 }
 #endif

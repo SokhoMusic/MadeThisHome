@@ -1,14 +1,13 @@
 name: Made This Home
 on:
   push:
-    branches: [main]
-    paths: ['VERSION', 'Sources/**', 'Apple/**', 'Media/**', 'Widget/**', 'tools/**', '.github/workflows/build.yml']
+    branches: [main, integration]
+    paths: ['VERSION', 'Desktop/**', 'Sources/**', 'Apple/**', 'Media/**', 'Widget/**', 'tools/**', '.github/workflows/build.yml']
   workflow_dispatch:
 permissions:
   contents: read
 jobs:
   build:
-    if: github.ref == 'refs/heads/main'
     runs-on: macos-26-intel
     timeout-minutes: 35
     steps:
@@ -21,21 +20,17 @@ jobs:
           echo "$RUNNER_TEMP/xcodegen/bin" >> "$GITHUB_PATH"
       - run: bash tools/build.sh
         env:
-          SPARKLE_PUBLIC_KEY: ${{ vars.SPARKLE_PUBLIC_KEY }}
+          HOME_TEST: ${{ github.ref != 'refs/heads/main' }}
           IOS_GROUP: ${{ vars.IOS_GROUP }}
           MAC_GROUP: ${{ vars.MAC_GROUP }}
       - run: python3 tools/verify.py
-      - name: Sign Mac update
-        env:
-          SPARKLE_PRIVATE_KEY: ${{ secrets.SPARKLE_PRIVATE_KEY }}
-          SPARKLE_PUBLIC_KEY: ${{ vars.SPARKLE_PUBLIC_KEY }}
-        run: bash tools/feed.sh
       - uses: actions/upload-artifact@v4
         with:
           name: MadeThisHome
           path: dist/
           if-no-files-found: error
   release:
+    if: github.ref == 'refs/heads/main'
     concurrency: publish-release
     needs: build
     runs-on: ubuntu-latest

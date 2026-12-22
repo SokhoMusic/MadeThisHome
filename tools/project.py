@@ -5,12 +5,12 @@ build = Path('build')
 build.mkdir(exist_ok=True)
 version = Path('VERSION').read_text().strip()
 assert re.fullmatch(r'\d+\.\d+\.\d+',version)
-public = os.getenv('SPARKLE_PUBLIC_KEY','').strip()
+public = Path('Desktop/public.txt').read_text().strip()
 project = dict(name='MadeThisHome', targets={}, schemes={},
     settings=dict(base=dict(SWIFT_VERSION='5.0', MARKETING_VERSION=version,
         CURRENT_PROJECT_VERSION=version, CODE_SIGN_STYLE='Automatic',
         SWIFT_COMPILATION_MODE='wholemodule', ENABLE_USER_SCRIPT_SANDBOXING='YES')))
-for platform, app, group in [('iOS','Phone',os.getenv('IOS_GROUP','')),('macOS','Desktop',os.getenv('MAC_GROUP',''))]:
+for platform, app, group in [('iOS','Phone',os.getenv('IOS_GROUP') or 'group.home.madethis.phone'),('macOS','Desktop',os.getenv('MAC_GROUP') or 'group.home.madethis.phone')]:
     mobile = platform == 'iOS'
     extension = app+'Widget'
     for widget in [False, True]:
@@ -31,24 +31,33 @@ for platform, app, group in [('iOS','Phone',os.getenv('IOS_GROUP','')),('macOS',
             settings.update(SKIP_INSTALL='YES',APPLICATION_EXTENSION_API_ONLY='YES')
             if not mobile: ent['com.apple.security.app-sandbox'] = True
             deps = []
-            src = ['Widget','Apple/Shared.swift']
+            src = ['Widget','Apple/Shared.swift','Apple/Actions.swift']
+            settings['SWIFT_ACTIVE_COMPILATION_CONDITIONS']='$(inherited) HOME_EXTENSION'
+            if not mobile: ent['com.apple.security.network.client'] = True
         else:
             props.update(CFBundleURLTypes=[dict(CFBundleURLSchemes=['madethishome'],CFBundleURLName='MadeThisHome')])
             deps = [{'target':extension,'embed':True}]
             src = ['Sources','Apple','LICENSE','NOTICE.md']
             if mobile:
                 src.append('build/Phone.xcassets')
+                props.update(NSSupportsLiveActivities=True,
+                    NSLocationWhenInUseUsageDescription='Определить выбранное вами место для выключения света при выходе.',
+                    NSLocationAlwaysAndWhenInUseUsageDescription='Выключать выбранные лампы при выходе из зоны дома, даже когда приложение закрыто.')
                 settings.update(ASSETCATALOG_COMPILER_APPICON_NAME='AppIcon')
                 props.update(UILaunchScreen={},UISupportedInterfaceOrientations=['UIInterfaceOrientationPortrait'],
                     UIApplicationSceneManifest=dict(UIApplicationSupportsMultipleScenes=False))
             else:
-                src.append('build/AppIcon.icns')
+                src.extend(['build/AppIcon.icns','Desktop/Updater.m','Desktop/Updater.h'])
+                settings['SWIFT_OBJC_BRIDGING_HEADER']='Desktop/Updater.h'
+                settings['CLANG_ENABLE_OBJC_ARC']='YES'
                 props.update(LSUIElement=True,CFBundleIconFile='AppIcon',LSMinimumSystemVersion='14.0',
                     SUEnableAutomaticChecks=False, SUAllowsAutomaticUpdates=False,
-                    SUFeedURL='https://github.com/SokhoMusic/MadeThisHome/releases/latest/download/appcast.xml')
+                    SUFeedURL='https://raw.githubusercontent.com/SokhoMusic/MadeThisHome/main/appcast.xml')
                 if public: props['SUPublicEDKey']=public
                 deps.append({'framework':'build/sparkle/Sparkle.framework','embed':True})
                 settings.update(LD_RUNPATH_SEARCH_PATHS='$(inherited) @executable_path/../Frameworks')
+        if not widget:
+            ent['com.apple.developer.ubiquity-kvstore-identifier']='$(TeamIdentifierPrefix)home.madethis.phone'
         if ent:
             settings['CODE_SIGN_ENTITLEMENTS']=f'build/{name}.entitlements'
             Path(settings['CODE_SIGN_ENTITLEMENTS']).write_bytes(plistlib.dumps(ent))

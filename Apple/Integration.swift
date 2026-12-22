@@ -1,3 +1,4 @@
+import AppIntents
 import SwiftUI
 import WidgetKit
 #if os(macOS)
@@ -26,16 +27,29 @@ extension HomeModel {
     }
 
     func publishSnapshot() {
-        guard let store = HomeSnapshot.store else { return }
+        #if os(iOS)
+        let active = token == nil ? [] : busyDevices
+        Task { @MainActor in LiveMonitor.refresh(active) }
+        #endif
         let favorites = favDevices
-        let tiles: [HomeTile] = token == nil ? [] : (favorites.isEmpty ? allDevices : favorites).prefix(3).map { d in
-            HomeTile(id: d.id, title: d.name, symbol: d.symbol,
-                     value: tileBits(d).first?.text ?? (d.on == true ? "Включено" : "Выключено"),
-                     lit: d.online && d.on == true)
+        let ordered = favorites + allDevices.filter { !favs.contains($0.id) }
+        var tiles: [HomeTile] = token == nil ? [] : ordered.map { d in
+            let action = d.on != nil && ["light","socket","switch"].contains(d.cat)
+            let detail = tileBits(d).prefix(2).map(\.text).joined(separator:" · ")
+            return HomeTile(id:d.id,title:d.name,symbol:d.symbol,
+                            value:detail.isEmpty ? (d.on == true ? "Включено" : "Выключено") : detail,
+                            lit:d.online && d.on == true,actionable:action)
+        }
+        if token != nil {
+            tiles += scenarios.map { HomeTile(id:"scene:"+$0.id,title:$0.name,symbol:"play.fill",value:"Запустить",lit:false,actionable:true,scene:true) }
         }
         let previous = HomeSnapshot.read()
         if previous?.tiles == tiles && (previous?.date.timeIntervalSinceNow ?? -901) > -900 { return }
-        store.set(try? JSONEncoder().encode(HomeSnapshot(date: Date(), tiles: tiles)), forKey: HomeSnapshot.key)
+        HomeSnapshot.write(tiles)
+        if previous?.tiles.map(\.id) != tiles.map(\.id) { HomeShortcuts.updateAppShortcutParameters() }
+        #if os(iOS)
+        if #available(iOS 18.0,*) { ControlCenter.shared.reloadAllControls() }
+        #endif
         WidgetCenter.shared.reloadTimelines(ofKind: "HomeTiles")
     }
 }
@@ -45,17 +59,8 @@ enum Releases {
     static var api: URL? { URL(string: "https://api.github.com/repos/\(repo)/releases/latest") }
     static var page: URL? { URL(string: "https://github.com/\(repo)/releases/latest") }
     #if os(macOS)
-    static var controller: SPUStandardUpdaterController?
-    static var action: String { controller == nil ? "Скачать для Mac" : "Обновить" }
-    static func start() {
-        if let key = Bundle.main.object(forInfoDictionaryKey: "SUPublicEDKey") as? String, !key.isEmpty {
-            controller = SPUStandardUpdaterController(startingUpdater: true, updaterDelegate: nil, userDriverDelegate: nil)
-        }
-    }
-    static func install() {
-        if let updater = controller { updater.checkForUpdates(nil) }
-        else { NSWorkspace.shared.open(page!.appendingPathComponent("download/MadeThisHome-Mac.zip")) }
-    }
+    static let action = "Обновить"
+    static func install() { InstallHomeUpdate() }
     #else
     static let action = "Скачать IPA"
     static func install() {

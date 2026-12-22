@@ -1178,7 +1178,17 @@ func udBool(_ k: String, _ def: Bool) -> Bool {
 // MARK: - Модель данных и обращение к API
 
 final class HomeModel: ObservableObject {
-    @Published var token: String? = Keychain.get()
+    @Published var token: String? = Keychain.get() {
+        didSet {
+            QuickAccess.share(token)
+            if token == nil {
+                #if os(iOS)
+                Departure.shared.stop()
+                #endif
+                HomeSnapshot.write([])
+            }
+        }
+    }
     @Published var rooms: [Room] = []
     @Published var scenarios: [Scen] = []
     @Published var loading = false
@@ -1364,6 +1374,7 @@ final class HomeModel: ObservableObject {
             self?.error = msg
         }
         loadHistory()
+        QuickAccess.share(token)
     }
 
     // MARK: история показаний датчиков (копится, пока работает виджет)
@@ -6100,7 +6111,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     func applicationDidFinishLaunching(_ n: Notification) {
-        Releases.start()
+
         item = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
         item.button?.imagePosition = .imageLeft
         if let b = item.button {
