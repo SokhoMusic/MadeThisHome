@@ -85,22 +85,18 @@ struct LightStudio:View {
 struct HomePage:View {
     @ObservedObject var m:HomeModel
     @ObservedObject var sky = Sky.shared
-    @AppStorage("home.3d") var three = false
     var body:some View {
-        VStack(spacing:8) {
-            HStack {
-                Picker("Режим",selection:$three) {
-                    Text("Обычный").tag(false)
-                    Text("3D").tag(true)
-                }.labelsHidden().pickerStyle(.segmented).frame(maxWidth:330)
-                if let f = sky.fresh {
-                    Label("\(Int(f.current.temperature_2m.rounded()))°",systemImage:f.symbol).font(.caption.bold())
-                }
-            }.padding(.horizontal,16)
-            if three {
-                ScrollView { ApartmentView(m:m).padding(16).padding(.bottom,135) }
-            } else { DevicesPage(m:m) }
+        VStack(spacing:6) {
+            if let f = sky.fresh {
+                HStack {
+                    Label(sky.place?.name ?? "Погода",systemImage:f.symbol).lineLimit(1)
+                    Text("\(Int(f.current.temperature_2m.rounded()))°").bold()
+                    Spacer()
+                }.font(.caption).padding(.horizontal,18)
+            }
+            DevicesPage(m:m)
         }
+        .onAppear { sky.requestWeather() }
     }
 }
 

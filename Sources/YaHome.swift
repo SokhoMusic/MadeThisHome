@@ -2629,6 +2629,9 @@ final class HomeModel: ObservableObject {
 
     func opened() {
         isOpen = true
+        Task { @MainActor in
+            if self.token != nil && !self.rooms.isEmpty { Sky.shared.requestWeather() }
+        }
         refresh()
         schedule()
         autoCheckUpdateIfNeeded()
@@ -6053,7 +6056,7 @@ struct RootView: View {
                     }
                 }
                 .padding(.horizontal, 18).padding(.top, 16).padding(.bottom, 10)
-                if m.showUpdateBanner, let t = m.latestTag {
+                if m.tab != 2, m.showUpdateBanner, let t = m.latestTag {
                     UpdateBanner(m: m, tag: t).padding(.horizontal, 14).padding(.bottom, 8)
                 }
                 if m.token == nil {
@@ -6120,7 +6123,7 @@ struct RootView: View {
         .preferredColorScheme(m.look.theme == "По солнцу" ? (sky.day ? .light : .dark) : m.look.scheme)
         .task {
             while !Task.isCancelled {
-                await sky.update()
+                if m.isOpen, m.token != nil, !m.rooms.isEmpty { sky.requestWeather() }
                 try? await Task.sleep(nanoseconds:60_000_000_000)
             }
         }

@@ -11,6 +11,7 @@ for phone in [True,False]:
         info = plistlib.loads(z.read(app+'Info.plist'))
         assert 'HomeGroup' not in info and 'NSSupportsLiveActivities' not in info
         assert info['CFBundleURLTypes'][0]['CFBundleURLSchemes']==['madethishome']
+        assert 'Open-Meteo' in info['NSLocationWhenInUseUsageDescription' if phone else 'NSLocationUsageDescription']
         assert info['CFBundleShortVersionString']==version
         target=app+('' if phone else 'MacOS/')+info['CFBundleExecutable']
         with z.open(target) as f:

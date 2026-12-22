@@ -1,4 +1,5 @@
 import SwiftUI
+import CoreLocation
 
 struct Town: Codable, Identifiable {
     let id:Int
@@ -23,7 +24,7 @@ struct Forecast: Codable {
         }
     }
 }
-@MainActor final class Sky:ObservableObject {
+@MainActor final class Sky:NSObject, ObservableObject, CLLocationManagerDelegate {
     static let shared = Sky()
     @Published var town:Town? = ud.data(forKey:"sky.town").flatMap{try? JSONDecoder().decode(Town.self,from:$0)}
     @Published var report:Forecast?
@@ -47,31 +48,115 @@ struct Forecast: Codable {
         }
         return [7,19].contains(Calendar.current.component(.hour,from:now))
     }
-    func select(_ place:Town?) {
-        town = place
-        ud.set(place.flatMap{try? JSONEncoder().encode($0)},forKey:"sky.town")
+    @Published private(set) var automatic = ud.object(forKey:"sky.auto") as? Bool ?? true
+    @Published private var nearby:Town?
+    @Published var locationNote = ""
+    var place:Town? { automatic ? nearby ?? town : town }
+    private var lastAttempt = Date.distantPast
+    private var pending = false
+    private lazy var locator:CLLocationManager = {
+        let manager = CLLocationManager()
+        manager.desiredAccuracy = kCLLocationAccuracyThreeKilometers
+        manager.delegate = self
+        return manager
+    }()
+
+    func setAutomatic(_ enabled:Bool) {
+        automatic = enabled
+        ud.set(enabled,forKey:"sky.auto")
+        pending = false
+        lastAttempt = .distantPast
+        locationNote = ""
+        nearby = nil
+        resetWeather()
+        requestWeather()
+    }
+    private func resetWeather() {
         report = nil
         issue = ""
         fetched = .distantPast
+    }
+    func select(_ place:Town?) {
+        town = place
+        ud.set(place.flatMap{try? JSONEncoder().encode($0)},forKey:"sky.town")
+        if place != nil { setAutomatic(false) }
+        else if nearby == nil { resetWeather() }
+    }
+
+    func requestWeather() {
+        now = Date()
+        if automatic && now.timeIntervalSince(lastAttempt) >= (nearby == nil ? 300 : 1800) {
+            lastAttempt = now
+            pending = true
+            locationNote = "Определяем местоположение…"
+            let status = locator.authorizationStatus
+            if status == .denied || status == .restricted {
+                unavailable()
+            } else {
+                #if os(iOS)
+                if status == .notDetermined { locator.requestWhenInUseAuthorization() }
+                else { locator.requestLocation() }
+                #else
+                locator.requestLocation()
+                #endif
+            }
+        }
+        if !pending { Task { await update() } }
+    }
+    func locationManagerDidChangeAuthorization(_ manager:CLLocationManager) {
+        guard automatic else { return }
+        let status = manager.authorizationStatus
+        if status == .denied || status == .restricted {
+            unavailable()
+        } else if status != .notDetermined {
+            if pending { manager.requestLocation() }
+            else if nearby == nil { lastAttempt = .distantPast; requestWeather() }
+        }
+    }
+    private func unavailable() {
+        pending = false
+        locationNote = "Геопозиция недоступна. Проверьте разрешение в настройках системы или выберите город вручную."
+        if nearby != nil { nearby = nil; resetWeather() }
+        Task { await update() }
+    }
+    func locationManager(_ manager:CLLocationManager,didFailWithError error:Error) {
+        guard automatic && pending else { return }
+        unavailable()
+    }
+    func locationManager(_ manager:CLLocationManager,didUpdateLocations locations:[CLLocation]) {
+        guard automatic && pending else { return }
+        guard let point = locations.last,point.horizontalAccuracy >= 0,
+              abs(point.timestamp.timeIntervalSinceNow) < 900,
+              CLLocationCoordinate2DIsValid(point.coordinate) else { unavailable(); return }
+        pending = false
+        locationNote = ""
+        let lat = Int((point.coordinate.latitude*10).rounded())
+        let lon = Int((point.coordinate.longitude*10).rounded())
+        let key = -1 - (lat+900)*3601 - (lon+1800)
+        if nearby?.id != key {
+            nearby = Town(id:key,name:"Рядом со мной",admin1:nil,country:nil,
+                          latitude:Double(lat)/10,longitude:Double(lon)/10)
+            resetWeather()
+        }
         Task { await update() }
     }
     func update() async {
         now = Date()
-        guard let t = town,loading == nil,now.timeIntervalSince(fetched) > 1800 else { return }
+        guard let t = place,loading == nil,now.timeIntervalSince(fetched) > 1800 else { return }
         loading = t.id
         defer {
             loading = nil
-            if town?.id != t.id { Task { await update() } }
+            if place?.id != t.id { Task { await update() } }
         }
         do {
             let url = URL(string:"https://api.open-meteo.com/v1/forecast?latitude=\(t.latitude)&longitude=\(t.longitude)&current=weather_code,temperature_2m,is_day&daily=sunrise,sunset&timeformat=unixtime&timezone=auto&forecast_days=1")!
-            let (data,_) = try await URLSession.shared.data(from:url)
-            guard town?.id == t.id else { return }
+            let (data,_) = try await URLSession(configuration:.ephemeral).data(from:url)
+            guard place?.id == t.id else { return }
             report = try JSONDecoder().decode(Forecast.self,from:data)
             fetched = Date()
             issue = ""
         } catch {
-            if town?.id == t.id { issue = "Погода недоступна. Повторим запрос автоматически." }
+            if place?.id == t.id { issue = "Погода недоступна. Повторим запрос автоматически." }
         }
     }
 }
@@ -101,9 +186,12 @@ struct SkySettings:View {
     var body:some View {
         Toggle("Плавающее избранное",isOn:$dock)
         Toggle("Динамический фон",isOn:$enabled)
-        DisclosureGroup(sky.town?.name ?? "Город для погоды и смены темы") {
+        Toggle("Погода по геопозиции",isOn:Binding(get:{ sky.automatic },set:{ sky.setAutomatic($0) }))
+        if !sky.locationNote.isEmpty { Text(sky.locationNote).font(.caption).foregroundStyle(.secondary) }
+        if !sky.issue.isEmpty { Text(sky.issue).font(.caption) }
+        DisclosureGroup(sky.place?.name ?? "Выбрать город вручную") {
             VStack(alignment:.leading,spacing:9) {
-                Text("Open-Meteo получает поисковый запрос и координаты выбранного города. Без свежих данных день длится с 07 до 20 по местному времени. В OLED фон чёрный.")
+                Text("При автоопределении Open-Meteo получает координаты с округлением до 0,1°. Ручной поиск отправляет название города. Выбор города отключит автоопределение. В OLED фон чёрный.")
                 HStack {
                     TextField("Город",text:$query).textFieldStyle(.roundedBorder).onSubmit { Task { await search() } }
                     Button("Найти"){ Task { await search() } }
@@ -112,7 +200,7 @@ struct SkySettings:View {
                 ForEach(towns) { t in
                     Button(t.label){ sky.select(t); towns = []; query = ""; notice = "" }
                 }
-                if let town = sky.town {
+                if let town = sky.place {
                     Text(town.label).bold()
                     if let f = sky.fresh,let a = f.daily.sunrise.first ?? nil,let b = f.daily.sunset.first ?? nil {
                         HStack {
@@ -120,9 +208,8 @@ struct SkySettings:View {
                             Image(systemName:"sunset"); Text(Date(timeIntervalSince1970:b),style:.time)
                         }
                     }
-                    if !sky.issue.isEmpty { Text(sky.issue) }
-                    Button("Удалить город"){ sky.select(nil) }
                 }
+                if let saved = sky.town { Button("Удалить город · " + saved.name){ sky.select(nil) } }
                 Link("Погода и поиск городов · Open-Meteo",destination:URL(string:"https://open-meteo.com/")!)
             }.font(.caption).padding(.vertical,6)
         }

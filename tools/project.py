@@ -26,7 +26,7 @@ for platform, app in [('iOS','Phone'),('macOS','Desktop')]:
     if mobile:
         src.append('build/Phone.xcassets')
         props.update(
-            NSLocationWhenInUseUsageDescription='Определить выбранное вами место для выключения света при выходе.',
+            NSLocationWhenInUseUsageDescription='Для погоды, фона и времени восхода и заката отправим округлённые координаты в Open-Meteo. При настройке выключения света запомним зону дома.',
             NSLocationAlwaysAndWhenInUseUsageDescription='Выключать выбранные лампы при выходе из зоны дома, даже когда приложение закрыто.')
         settings.update(ASSETCATALOG_COMPILER_APPICON_NAME='AppIcon',ASSETCATALOG_COMPILER_ALTERNATE_APPICON_NAMES='Midnight Violet Cream')
         props.update(UILaunchScreen={},UISupportedInterfaceOrientations=['UIInterfaceOrientationPortrait'],
@@ -35,7 +35,8 @@ for platform, app in [('iOS','Phone'),('macOS','Desktop')]:
         src.extend(['build/AppIcon.icns','Desktop/Updater.m','Desktop/Updater.h'])
         settings['SWIFT_OBJC_BRIDGING_HEADER']='Desktop/Updater.h'
         settings['CLANG_ENABLE_OBJC_ARC']='YES'
-        props.update(LSUIElement=True,CFBundleIconFile='AppIcon',LSMinimumSystemVersion='14.0',
+        props["NSLocationWhenInUseUsageDescription"]="Для погоды, фона и времени восхода и заката отправим округлённые координаты в Open-Meteo."
+        props.update(NSLocationUsageDescription="Для погоды, фона и времени восхода и заката отправим округлённые координаты в Open-Meteo.",LSUIElement=True,CFBundleIconFile='AppIcon',LSMinimumSystemVersion='14.0',
             SUEnableAutomaticChecks=False, SUAllowsAutomaticUpdates=False,
             SUFeedURL='https://raw.githubusercontent.com/SokhoMusic/MadeThisHome/main/appcast.xml')
         if public: props['SUPublicEDKey']=public
