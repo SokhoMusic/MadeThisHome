@@ -309,7 +309,10 @@ struct Dev: Identifiable {
     var props: [Prop] = []
     var reportedMetrics = Set<String>()
     var others: [OtherCap] = []
-    var rawCaps: [String] = []
+    var stationDND: Bool?
+    var stationTrack: String?
+    var stationArtist: String?
+    var stationServices = false
 
     init(raw: [String: Any]) {
         id = raw["id"] as? String ?? UUID().uuidString
@@ -323,7 +326,21 @@ struct Dev: Identifiable {
             let params = c["parameters"] as? [String: Any] ?? [:]
             let state = c["state"] as? [String: Any]
             let inst = (params["instance"] as? String) ?? (state?["instance"] as? String) ?? ""
-            rawCaps.append(t.replacingOccurrences(of: "devices.capabilities.", with: "") + (inst.isEmpty ? "" : ":" + inst))
+            if t == "devices.capabilities.speaker_do_not_disturb" {
+                stationServices = true
+                stationDND = state?["value"] as? Bool
+                continue
+            }
+            if t == "devices.capabilities.audio_player" {
+                if let info = state?["value"] as? [String:Any] {
+                    let track = info["track"] as? [String:Any] ?? info
+                    if let title = track["title"] as? String,!title.isEmpty {
+                        stationTrack = title
+                        stationArtist = track["artist"] as? String
+                    }
+                }
+                continue
+            }
             if t == "devices.capabilities.on_off" {
                 on = (state?["value"] as? Bool) ?? false
             } else if t == "devices.capabilities.range" {
@@ -404,7 +421,7 @@ struct Dev: Identifiable {
     var isStation: Bool {
         let n = name.lowercased()
         if kind.hasPrefix("media_device.tv") { return false }
-        if kind.hasPrefix("smart_speaker") { return true }
+        if kind.hasPrefix("smart_speaker") || stationServices { return true }
         if n.split(whereSeparator:{ !$0.isLetter }).contains("тв") { return false }
         return n.contains("станци")
     }
@@ -2027,9 +2044,11 @@ final class HomeModel: ObservableObject {
         let session = token
         api("GET", "/devices/" + id, nil) { [weak self] code, json in
             guard let s = self, s.token == session, code == 200, let j = json, let old = s.device(id) else { return }
-            var d = Dev(raw: j)
+            var fields = j
+            fields["type"] = old.type
+            fields["name"] = old.name
+            var d = Dev(raw: fields)
             d.id = id
-            d.type = old.type
             d.roomID = old.roomID
             d.hhID = old.hhID
             d.name = old.name
@@ -2681,7 +2700,7 @@ final class HomeModel: ObservableObject {
     func openDetail(_ id: String) {
         openWork?.cancel()
         quickID = nil
-        if device(id)?.isStation == true { pollDevice(id) }
+
         withAnimation(.easeInOut(duration: 0.22)) { detailID = id }
     }
 
@@ -4718,7 +4737,7 @@ struct DeviceControls: View {
                 }
                 .card()
             }
-            if d.online && d.on == nil && d.props.isEmpty && d.ranges.isEmpty && d.modes.isEmpty && d.toggles.isEmpty && d.color == nil
+            if !d.isStation && d.online && d.on == nil && d.props.isEmpty && d.ranges.isEmpty && d.modes.isEmpty && d.toggles.isEmpty && d.color == nil
                 && d.others.filter({ $0.isButton }).isEmpty {
                 NoControlsCard(d: d, m: m)
             }
@@ -4750,12 +4769,7 @@ struct NoControlsCard: View {
                 Text("Яндекс не передал для этого устройства команд, которыми можно управлять извне (так бывает у устройств, подключённых через ИК-пульт или навык производителя). В приложении «Дом с Алисой» они могут быть.")
                     .font(.system(size: 12)).foregroundColor(.secondary).fixedSize(horizontal: false, vertical: true)
             }
-            if !d.rawCaps.isEmpty {
-                Text("Возможности по данным Яндекса: " + d.rawCaps.joined(separator: ", "))
-                    .font(.system(size: 10.5)).foregroundColor(Color.secondary.opacity(0.8)).fixedSize(horizontal: false, vertical: true)
-            } else {
-                Text("Яндекс не передал ни одной возможности.").font(.system(size: 10.5)).foregroundColor(Color.secondary.opacity(0.8))
-            }
+
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .card()
@@ -4980,7 +4994,10 @@ struct DetailView: View {
                             if let a = accentOf(d) { SoftLight(color: a) }
                         })
                     }
-                    if d.isStation { StationScenes(model:m,station:d) }
+                    if d.isStation {
+                        StationScenes(model:m,station:d)
+                            .task(id:d.id) { m.pollDevice(d.id) }
+                    }
                     DeviceControls(d: d, m: m)
                 }
                 .padding(.horizontal, 16).padding(.bottom, 20).padding(.top, 2)

@@ -4,37 +4,72 @@ struct StationScenes:View {
     @ObservedObject var model:HomeModel
     let station:Dev
     @State private var keys:[String] = []
+    @State private var editing = false
     private var storage:String { "stationScenes."+station.id }
+    private var selected:[Scen] { model.scenarios.filter{ keys.contains($0.id) } }
+    private var hidden:Bool { model.badCaps.contains{ $0.hasPrefix(station.id+"|") } }
+    private func toggle(_ id:String) {
+        if keys.contains(id) { keys.removeAll { $0 == id } }
+        else { keys.append(id) }
+        ud.set(keys,forKey:storage)
+    }
     var body:some View {
-        if !model.scenarios.isEmpty {
-            VStack(alignment:.leading,spacing:10) {
-                HStack {
-                    Label("Сценарии для Станции",systemImage:"hifispeaker.fill").font(.headline)
-                    Spacer()
-                    Menu {
-                        ForEach(model.scenarios) { item in
-                            Button {
-                                if keys.contains(item.id) { keys.removeAll { $0 == item.id } }
-                                else { keys.append(item.id) }
-                                ud.set(keys,forKey:storage)
-                            } label: {
-                                Label(item.name,systemImage:keys.contains(item.id) ? "checkmark.circle.fill" : "circle")
-                            }
-                        }
-                    } label: { Image(systemName:"plus.circle").font(.title3) }
-                    .accessibilityLabel("Выбрать сценарии")
+        VStack(alignment:.leading,spacing:12) {
+            if station.online,let title = station.stationTrack {
+                Label(title,systemImage:"music.note").font(.headline)
+                if let artist = station.stationArtist { Text(artist).font(.subheadline) }
+                Divider()
+            }
+            if station.online,let quiet = station.stationDND {
+                Label(quiet ? "Режим «Не беспокоить» включён" : "Режим «Не беспокоить» выключен",
+                      systemImage:quiet ? "moon.fill" : "moon").font(.callout)
+                Divider()
+            }
+            HStack {
+                Label("Сценарии Станции",systemImage:"hifispeaker.fill").font(.headline)
+                Spacer()
+                if !model.scenarios.isEmpty {
+                    Button(editing ? "Готово" : (selected.isEmpty ? "Выбрать" : "Изменить")) {
+                        editing.toggle()
+                    }.buttonStyle(.bordered)
                 }
-                let selected = model.scenarios.filter{ keys.contains($0.id) }
-                if selected.isEmpty {
-                    Text("Выберите готовый сценарий из «Дома с Алисой». При запуске выполняются все его действия.").font(.caption).foregroundStyle(.secondary)
-                } else {
-                    ForEach(selected) { item in
-                        Button { model.run(item) } label: {
-                            Label(item.name,systemImage:model.ranScenario == item.id ? "checkmark" : "play.fill")
-                        }.buttonStyle(.bordered)
-                    }
+            }
+            if editing && !model.scenarios.isEmpty {
+                Text("Отметьте сценарии, которые хотите запускать из этой карточки.").font(.caption).foregroundStyle(.secondary)
+                ForEach(model.scenarios) { item in
+                    Button { toggle(item.id) } label: {
+                        Label(item.name,systemImage:keys.contains(item.id) ? "checkmark.circle.fill" : "circle")
+                            .frame(maxWidth:.infinity,alignment:.leading).padding(.vertical,5).contentShape(Rectangle())
+                    }.buttonStyle(.plain)
                 }
-            }.card().onChange(of:station.id,initial:true) { _,_ in keys = ud.stringArray(forKey:storage) ?? [] }
+            } else if selected.isEmpty {
+                Text("Создайте в «Доме с Алисой» сценарий для этой колонки, например «Включить музыку». Затем выберите его здесь.")
+                    .font(.subheadline).fixedSize(horizontal:false,vertical:true)
+            } else {
+                ForEach(selected) { item in
+                    Button { model.run(item) } label: {
+                        Label(item.name,systemImage:model.ranScenario == item.id ? "checkmark" : "play.fill")
+                            .frame(maxWidth:.infinity,alignment:.leading).padding(.vertical,5)
+                    }.buttonStyle(.bordered)
+                }
+            }
+            if !model.scenarios.isEmpty {
+                Text("При запуске выполняются все действия сценария, в том числе на других устройствах.")
+                    .font(.caption).foregroundStyle(.secondary)
+            }
+            HStack {
+                Button { model.refresh(); model.pollDevice(station.id) } label: {
+                    Label("Обновить",systemImage:"arrow.clockwise")
+                }.disabled(model.loading)
+                if hidden { Button("Вернуть кнопки"){ model.restoreCaps(station.id) } }
+            }.buttonStyle(.bordered)
+            if station.online && !station.hasControls {
+                Text("Прямые команды зависят от модели Станции и доступа, который предоставляет Яндекс.")
+                    .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal:false,vertical:true)
+            }
+        }.card().onChange(of:station.id,initial:true) { _,_ in
+            editing = false
+            keys = ud.stringArray(forKey:storage) ?? []
         }
     }
 }
