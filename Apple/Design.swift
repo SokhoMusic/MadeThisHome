@@ -100,23 +100,70 @@ struct RoomPhoto: ViewModifier {
     let id:String
     var cover = false
     var roomName = ""
-    @State private var backgroundChoice = "auto"
+    @State private var backgroundChoice = "off"
+    @State private var blurAmount = 0.0
+    @State private var editing = false
     var setting:String { "roomBackdrop."+id }
-    var seasonal:Bool { !cover && photo == nil && backgroundChoice != "off" }
+    var blurKey:String { "roomBlur."+id }
+    var showPhoto:Bool { photo != nil && (cover || backgroundChoice == "photo") }
+    var seasonal:Bool { !cover && (backgroundChoice == "auto" || Int(backgroundChoice) != nil) }
     var interior:Interior { Int(backgroundChoice).flatMap(Interior.init(rawValue:)) ?? Interior.match(roomName) }
     func choose(_ key:String) {
         backgroundChoice = key
         ud.set(key,forKey:setting)
     }
-    @ViewBuilder var options:some View {
-        Menu {
-            Button("Авто · " + Interior.match(roomName).title) { choose("auto") }
-            ForEach(Interior.allCases,id:\.rawValue) { item in
-                Button(item.title) { choose(String(item.rawValue)) }
+    func removePhoto() {
+        do {
+            try FileManager.default.removeItem(at:file)
+            photo = nil
+            if !cover && backgroundChoice == "photo" { choose("off") }
+        } catch { failed = true }
+    }
+    @ViewBuilder private var backdrop:some View {
+        if showPhoto, let photo {
+            GeometryReader { geo in
+                Image(decorative:photo,scale:1).resizable().scaledToFill()
+                    .frame(width:geo.size.width,height:geo.size.height)
+                    .clipped().blur(radius:cover ? 0 : blurAmount,opaque:true)
+                    .overlay(pageBG.opacity(cover ? 0.60 : 0.38))
+            }.clipShape(RoundedRectangle(cornerRadius:24))
+        } else if seasonal {
+            InteriorBackground(room:interior,blurAmount:blurAmount)
+        }
+    }
+    private var options:some View {
+        VStack(alignment:.leading,spacing:14) {
+            HStack {
+                Text("Фон комнаты").font(.headline)
+                Spacer()
+                Button("Готово") { editing = false }
             }
-            Button("Без фона") { choose("off") }
-        } label: { Image(systemName:"sun.horizon").padding(4) }
-        .accessibilityLabel("Сезонный фон комнаты")
+            Picker("Фон",selection:Binding(get:{backgroundChoice},set:{choose($0)})) {
+                Text("Без фона").tag("off")
+                Text("Авто · " + Interior.match(roomName).title).tag("auto")
+                ForEach(Interior.allCases,id:\.rawValue) { item in
+                    Text(item.title).tag(String(item.rawValue))
+                }
+                if photo != nil { Text("Своё фото").tag("photo") }
+            }.pickerStyle(.menu)
+            if seasonal || showPhoto {
+                backdrop.frame(height:116)
+                HStack {
+                    Text("Размытие")
+                    Spacer()
+                    Text(String(Int(blurAmount * 5)) + "%").monospacedDigit()
+                }
+                Slider(value:$blurAmount,in:0...20,step:1).accessibilityLabel("Размытие фона")
+                    .accessibilityValue(String(Int(blurAmount * 5)) + "%")
+                    .onChange(of:blurAmount) { _,value in ud.set(value,forKey:blurKey) }
+            }
+            PhotosPicker(selection:$selection,matching:.images) {
+                Label(photo == nil ? "Выбрать фото" : "Заменить фото",systemImage:"photo")
+            }
+            if photo != nil {
+                Button("Удалить своё фото",role:.destructive) { removePhoto() }
+            }
+        }.padding().frame(width:290)
     }
     @State var selection: PhotosPickerItem?
     @State var photo: CGImage?
@@ -132,30 +179,34 @@ struct RoomPhoto: ViewModifier {
         return CGImageSourceCreateThumbnailAtIndex(source,0,opts as CFDictionary)
     }
     func body(content:Content) -> some View {
-        content.padding((photo == nil && !seasonal) || cover ? 0 : 10)
-            .background {
-                if let photo {
-                    GeometryReader { geo in
-                        Image(decorative:photo,scale:1).resizable().scaledToFill()
-                            .frame(width:geo.size.width,height:geo.size.height)
-                            .overlay(pageBG.opacity(cover ? 0.60 : 0.38)).clipped()
-                    }.clipShape(RoundedRectangle(cornerRadius:24))
-                } else if seasonal {
-                    InteriorBackground(room:interior)
-                }
-            }
+        content.padding((showPhoto || seasonal) && !cover ? 10 : 0)
+            .background { backdrop }
             .overlay(alignment:.topTrailing) {
                 HStack(spacing:4) {
-                    if photo != nil {
-                        Button { try? FileManager.default.removeItem(at:file); photo = nil } label: { Image(systemName:"xmark.circle.fill") }.accessibilityLabel("Убрать фото")
+                    if cover {
+                        if photo != nil {
+                            Button(action:removePhoto) { Image(systemName:"xmark.circle.fill") }.accessibilityLabel("Убрать фото")
+                        }
+                        PhotosPicker(selection:$selection,matching:.images) { Image(systemName:"photo").padding(5) }.accessibilityLabel("Обложка сценария")
+                    } else {
+                        Button { editing = true } label: { Image(systemName:"photo").padding(6) }
+                            .accessibilityLabel("Фон и размытие комнаты")
+                            .popover(isPresented:$editing) {
+                                options.buttonStyle(.automatic).foregroundStyle(.primary)
+                                    .presentationCompactAdaptation(.popover)
+                            }
                     }
-                    if !cover && photo == nil { options }
-                    PhotosPicker(selection:$selection,matching:.images) { Image(systemName:"photo").padding(5) }.accessibilityLabel(cover ? "Обложка сценария" : "Фото комнаты")
                 }.buttonStyle(.plain).foregroundStyle(.secondary).padding(4).background(.thinMaterial,in:Capsule()).padding(2)
             }
             .task(id:id) {
-                backgroundChoice = ud.string(forKey:setting) ?? "auto"
                 photo = (try? Data(contentsOf:file)).flatMap(Self.thumbnail)
+                blurAmount = min(20,max(0,ud.double(forKey:blurKey)))
+                let saved = ud.string(forKey:setting)
+                if let saved, saved == "off" || saved == "auto" || Int(saved).flatMap(Interior.init(rawValue:)) != nil {
+                    backgroundChoice = saved
+                } else {
+                    backgroundChoice = photo == nil ? "off" : "photo"
+                }
             }
             .onChange(of:selection) { _,item in
                 guard let item else { return }
@@ -164,7 +215,7 @@ struct RoomPhoto: ViewModifier {
                     guard let d = try? await item.loadTransferable(type:Data.self),let image = Self.thumbnail(d),
                           let writer = CGImageDestinationCreateWithURL(file as CFURL,UTType.jpeg.identifier as CFString,1,nil) else { failed = true;return }
                     CGImageDestinationAddImage(writer,image,nil)
-                    if CGImageDestinationFinalize(writer) { photo = image } else { failed = true }
+                    if CGImageDestinationFinalize(writer) { photo = image; if !cover { choose("photo") } } else { failed = true }
                 }
             }.alert("Не удалось сохранить фото",isPresented:$failed) { Button("OK") {} }
     }
@@ -186,7 +237,7 @@ struct Extras: View {
             if !m.recentUses.isEmpty {
                 Button("Очистить историю подсказок") { m.recentUses = [:] }
             }
-            Text("Значок солнца открывает сезонные фоны. Личное фото заменяет сезонный фон до удаления. Удерживайте название комнаты для выбора цвета. Нажмите на значок фото для фона комнаты или обложки сценария. Удерживайте плитку для выбора значка и цвета. Перетащите её на другую плитку в той же комнате или в избранном.").font(.caption).foregroundStyle(.secondary)
+            Text("По умолчанию фоны комнат выключены. Нажмите значок фото, чтобы выбрать интерьер или свой снимок и настроить размытие. Удерживайте название комнаты для выбора цвета. Удерживайте плитку для выбора значка и цвета. Перетащите её на другую плитку в той же комнате или в избранном.").font(.caption).foregroundStyle(.secondary)
             #if os(iOS)
             Toggle("Тактильный отклик",isOn:$m.look.haptics)
             if m.allDevices.contains(where:{$0.kind.hasPrefix("light") && $0.on != nil}) || ud.object(forKey:"exitLights") != nil {

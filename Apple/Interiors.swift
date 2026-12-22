@@ -30,6 +30,7 @@ enum Interior:Int, CaseIterable {
 
 struct InteriorBackground:View {
     let room:Interior
+    var blurAmount:CGFloat = 0
     @ObservedObject var sky = Sky.shared
     @State private var image:CGImage?
     var body:some View {
@@ -41,6 +42,7 @@ struct InteriorBackground:View {
             if let image {
                 Image(decorative:image,scale:1).resizable().scaledToFill()
                     .frame(width:geo.size.width,height:geo.size.height)
+                    .clipped().blur(radius:blurAmount,opaque:true)
                     .saturation(sky.day ? 1 : 0.65)
                     .brightness(sky.day || sky.dusk ? 0 : -0.32)
                     .overlay(tint.opacity(sky.dusk ? 0.25 : 0.34))

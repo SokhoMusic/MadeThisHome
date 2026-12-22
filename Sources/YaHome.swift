@@ -4212,7 +4212,7 @@ struct RoomSection: View {
                             .frame(width: 110, alignment: .trailing)
                     }.buttonStyle(.plain).focusable(false)
                 }
-            }.padding(.trailing,90)
+            }.padding(.trailing,54)
             if !closed {
                 if showChannels && motion.count > 1 {
                     Button("Свернуть датчики и зоны") { showChannels = false }.font(.caption)
