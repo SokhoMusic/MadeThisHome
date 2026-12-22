@@ -79,8 +79,9 @@ final class DesktopTools: NSObject, NSWindowDelegate, ObservableObject {
             let w = NSWindow(contentRect:NSRect(x:0,y:0,width:900,height:760),styleMask:[.titled,.resizable,.closable,.miniaturizable],backing:.buffered,defer:false)
             w.title = "Made This Home"
             w.isReleasedWhenClosed = false
-            w.contentViewController = NSHostingController(rootView:RootView(m:m,onQuit:{ NSApp.terminate(nil) },wide:true))
-            w.minSize = NSSize(width:520,height:500)
+            w.contentViewController = NSHostingController(rootView:DesktopHome(m:m))
+            w.toolbarStyle = .unified
+            w.minSize = NSSize(width:740,height:510)
             w.setContentSize(NSSize(width:900,height:760))
             w.center()
             w.setFrameAutosaveName("MadeThisHomeWindow")
@@ -158,6 +159,145 @@ struct DesktopSettings: View {
             }
         }
         if !tools.warning.isEmpty { Text(tools.warning).font(.caption).foregroundStyle(.orange) }
+    }
+}
+
+private enum DesktopSection:Int,CaseIterable,Identifiable {
+    case home = 0, scenes = 1, stats = 3, settings = 2
+    var id:Int { rawValue }
+    var title:String {
+        switch self {
+        case .home:return "Мой дом"
+        case .scenes:return "Сценарии"
+        case .stats:return "Статистика"
+        case .settings:return "Настройки"
+        }
+    }
+    var symbol:String {
+        switch self {
+        case .home:return "house"
+        case .scenes:return "play.square.stack"
+        case .stats:return "chart.xyaxis.line"
+        case .settings:return "gearshape"
+        }
+    }
+}
+
+extension HomeModel {
+    func navigateDesktop(_ index:Int) {
+        quickID = nil
+        if detailID != nil { closeDetail() }
+        tab = index
+    }
+}
+
+struct DesktopHouse:View {
+    @ObservedObject var m:HomeModel
+    var body:some View {
+        if m.households.count > 1 {
+            Menu {
+                ForEach(m.households) { h in
+                    Button(h.name) { m.pickHousehold(h.id) }
+                }
+            } label: { Label(m.householdName,systemImage:"house.fill") }
+                .menuStyle(.borderlessButton).fixedSize(horizontal:false,vertical:true)
+        } else {
+            Label(m.householdName,systemImage:"house.fill").font(.headline).lineLimit(1)
+        }
+    }
+}
+
+struct DesktopPanelHeader:View {
+    @ObservedObject var m:HomeModel
+    let onQuit:()->Void
+    var body:some View {
+        VStack(spacing:12) {
+            HStack {
+                if m.token == nil {
+                    Text("Made This Home").font(.headline)
+                    Spacer()
+                    Button(action:onQuit){ Image(systemName:"xmark.circle") }
+                } else {
+                    DesktopHouse(m:m)
+                    Spacer()
+                    if m.loading { ProgressView().controlSize(.small) }
+                    Button { m.refresh() } label: { Image(systemName:"arrow.clockwise") }
+                        .disabled(m.loading).help("Обновить данные")
+                    Button { DesktopTools.shared.open() } label: { Image(systemName:"macwindow") }
+                        .help("Открыть большое окно")
+                }
+            }.buttonStyle(.borderless)
+            if m.token != nil {
+                Picker("Раздел",selection:Binding(get:{ m.tab },set:{ m.navigateDesktop($0) })) {
+                    ForEach(DesktopSection.allCases) { section in Text(section.title).tag(section.id) }
+                }.pickerStyle(.segmented).labelsHidden()
+            }
+        }.padding(.horizontal,16).padding(.top,16).padding(.bottom,12)
+        if m.token != nil && m.tab == 0 { FloatingFavorites(m:m) }
+    }
+}
+
+struct DesktopHome:View {
+    @ObservedObject var m:HomeModel
+    @ObservedObject var tools = DesktopTools.shared
+    @ObservedObject var sky = Sky.shared
+    @AppStorage("dock.enabled") var favorites = true
+    var detail:some View {
+        RootView(m:m,onQuit:{ NSApp.terminate(nil) },wide:true)
+    }
+    var body:some View {
+        Group {
+            if m.token == nil || m.studioID != nil { detail }
+            else {
+                NavigationSplitView {
+                    List {
+                        Section {
+                            DesktopHouse(m:m).padding(.vertical,6)
+                        }
+                        Section("Разделы") {
+                            ForEach(DesktopSection.allCases) { item in
+                                Button { m.navigateDesktop(item.id) } label: {
+                                    Label(item.title,systemImage:item.symbol)
+                                        .frame(maxWidth:.infinity,alignment:.leading)
+                                        .padding(.horizontal,8).padding(.vertical,7)
+                                        .background(m.tab == item.id ? Color.accentColor.opacity(0.18) : .clear,in:RoundedRectangle(cornerRadius:8))
+                                        .contentShape(Rectangle())
+                                }.buttonStyle(.plain)
+                            }
+                        }
+                        if favorites && (!m.favDevices.isEmpty || !m.favScenes.isEmpty) {
+                            Section("Избранное") {
+                                ForEach(m.favDevices) { d in
+                                    Button { m.openDetail(d.id) } label: {
+                                        HStack {
+                                            Label(d.name,systemImage:m.look.symbols[d.id] ?? d.symbol).lineLimit(1)
+                                            Spacer()
+                                            if d.online && d.on == true { Circle().fill(.orange).frame(width:7,height:7) }
+                                        }.contentShape(Rectangle())
+                                    }.buttonStyle(.plain).padding(.vertical,3)
+                                }
+                                ForEach(m.favScenes) { scene in
+                                    Button { m.run(scene) } label: {
+                                        Label(scene.name,systemImage:m.ranScenario == scene.id ? "checkmark" : "play.fill").lineLimit(1)
+                                    }.buttonStyle(.plain).padding(.vertical,3)
+                                }
+                            }
+                        }
+                    }.listStyle(.sidebar).navigationSplitViewColumnWidth(min:170,ideal:212,max:300)
+                } detail: {
+                    detail.padding(.top,8)
+                        .navigationTitle(DesktopSection(rawValue:m.tab)?.title ?? "Made This Home")
+                        .toolbar {
+                            ToolbarItemGroup(placement:.primaryAction) {
+                                Button { m.refresh() } label: { Label("Обновить данные",systemImage:"arrow.clockwise") }.disabled(m.loading)
+                                Button { tools.pinned.toggle() } label: {
+                                    Label("Поверх окон",systemImage:tools.pinned ? "pin.fill" : "pin")
+                                }.help("Поверх других окон")
+                            }
+                        }
+                }
+            }
+        }.preferredColorScheme(m.look.theme == "По солнцу" ? (sky.day ? .light : .dark) : m.look.scheme)
     }
 }
 #endif

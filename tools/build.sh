@@ -31,6 +31,7 @@ runbuild Phone iOS
 mkdir "$work/Payload"
 ditto "$products/Release-iphoneos/MadeThisHome.app" "$work/Payload/MadeThisHome.app"
 test -x "$work/Payload/MadeThisHome.app/MadeThisHome"
+python3 tools/phone_icons.py "$work/Payload/MadeThisHome.app"
 ditto -c -k --keepParent --norsrc "$work/Payload" "$work/MadeThisHome.ipa"
 unzip -tq "$work/MadeThisHome.ipa"
 mv "$work/MadeThisHome.ipa" dist/
@@ -40,5 +41,9 @@ mac="$products/Release/MadeThisHome.app"
 codesign --force --deep --sign - "$mac/Contents/Frameworks/Sparkle.framework"
 codesign --force --sign - "$mac"
 codesign --verify --deep --strict "$mac"
+ditto "$mac" "$work/IconCheck.app"
+cat Apple/FinderIcon.swift tools/icon_test.swift > "$work/IconTest.swift"
+swift "$work/IconTest.swift" "$work/IconCheck.app"
+codesign --verify --deep --strict "$work/IconCheck.app"
 ditto -c -k --keepParent "$mac" "$work/MadeThisHome-Mac.zip"
 mv "$work/MadeThisHome-Mac.zip" dist/

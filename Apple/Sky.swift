@@ -184,7 +184,11 @@ struct SkySettings:View {
         } catch { notice = "Поиск недоступен. Проверьте соединение." }
     }
     var body:some View {
+        #if os(macOS)
+        Toggle("Избранное в боковой панели и меню",isOn:$dock)
+        #else
         Toggle("Плавающее избранное",isOn:$dock)
+        #endif
         Toggle("Динамический фон",isOn:$enabled)
         Toggle("Погода по геопозиции",isOn:Binding(get:{ sky.automatic },set:{ sky.setAutomatic($0) }))
         if !sky.locationNote.isEmpty { Text(sky.locationNote).font(.caption).foregroundStyle(.secondary) }

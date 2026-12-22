@@ -19,7 +19,17 @@ for phone in [True,False]:
             if phone: assert (magic, arch)==(0xcffaedfe,0x0c000001),target
             else: assert magic in (0xcffaedfe,0xcafebabe,0xcafebabf),target
         print(target,version,z.getinfo(target).file_size)
+        art = app + ('' if phone else 'Resources/') + 'Media/'
+        variants = ['Icon','Midnight','Violet','Cream']
+        assert len({z.read(art+key+'.png') for key in variants}) == 4
         if phone:
+            icons = info['CFBundleIcons']['CFBundleAlternateIcons']
+            for key in variants[1:]:
+                assert icons[key]['CFBundleIconName'] == key
+                assert icons[key]['CFBundleIconFiles'] == [key+'60x60']
+                for scale in (2,3):
+                    png = z.read(app+key+f'60x60@{scale}x.png')
+                    assert struct.unpack('>II',png[16:24]) == (60*scale,60*scale)
             assert app+'Assets.car' in z.namelist()
             assert not any(n.endswith('.mobileprovision') for n in z.namelist())
         else:

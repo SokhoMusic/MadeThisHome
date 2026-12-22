@@ -5994,11 +5994,21 @@ struct RootView: View {
     @ObservedObject var m: HomeModel
     var onQuit: () -> Void
     var wide = false
+    var busyInset:CGFloat {
+        #if os(macOS)
+        return 12
+        #else
+        return 128
+        #endif
+    }
 
     var body: some View {
         let busy = m.busyDevices
         ZStack(alignment: .bottom) {
             VStack(spacing: 0) {
+                #if os(macOS)
+                if !wide { DesktopPanelHeader(m:m,onQuit:onQuit) }
+                #else
                 HStack(spacing: 12) {
                     if m.households.count > 1 {
                         Menu {
@@ -6020,11 +6030,6 @@ struct RootView: View {
                     }
                     .frame(width: 20, height: 20)
                     if m.token != nil {
-                        #if os(macOS)
-                        if !wide {
-                            Button { DesktopTools.shared.open() } label: { Image(systemName:"arrow.up.left.and.arrow.down.right").frame(width:30,height:30) }.buttonStyle(.plain).help("Большое окно")
-                        }
-                        #endif
                         Button(action: { m.quickID = nil; m.detailID = nil; m.tab = m.tab == 3 ? 0 : 3 }) {
                             ZStack {
                                 Circle().fill(m.tab == 3 ? purple : tileBG).frame(width: 34, height: 34)
@@ -6056,6 +6061,7 @@ struct RootView: View {
                     }
                 }
                 .padding(.horizontal, 18).padding(.top, 16).padding(.bottom, 10)
+                #endif
                 if m.tab != 2, m.showUpdateBanner, let t = m.latestTag {
                     UpdateBanner(m: m, tag: t).padding(.horizontal, 14).padding(.bottom, 8)
                 }
@@ -6074,6 +6080,7 @@ struct RootView: View {
                     }.frame(maxWidth: .infinity)
                 } else {
                     if m.tab == 0 { HomePage(m: m) } else if m.tab == 1 { ScenariosPage(m: m) } else if m.tab == 3 { StatsPage(m: m) } else { SettingsView(m: m, onQuit: onQuit) }
+                    #if os(iOS)
                     if m.tab == 0 { FloatingFavorites(m:m) }
                     Divider()
                     HStack {
@@ -6083,6 +6090,7 @@ struct RootView: View {
                     }
                     .padding(.top, 8).padding(.bottom, 10)
                     .background(pageBG)
+                    #endif
                 }
             }
             if m.token != nil, m.detailID == nil, m.tab == 0, !busy.isEmpty {
@@ -6091,7 +6099,7 @@ struct RootView: View {
                         BusyBanner(d: d, m: m)
                     }
                 }
-                .padding(.horizontal, 14).padding(.bottom, 128)
+                .padding(.horizontal, 14).padding(.bottom, busyInset)
             }
             if let id = m.detailID, let d = m.device(id) {
                 DetailView(d: d, m: m)

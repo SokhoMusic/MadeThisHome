@@ -178,30 +178,45 @@ struct IconChoice: View {
     @State private var chosen = UIApplication.shared.alternateIconName ?? "Icon"
     #else
     @AppStorage("desktopIcon") private var chosen = "Icon"
-    static func restore() {
-        let key = ud.string(forKey:"desktopIcon") ?? "Icon"
-        if let file = Bundle.main.url(forResource:key,withExtension:"png",subdirectory:"Media"), let image = NSImage(contentsOf:file) {
-            NSApp.applicationIconImage = image
+    @AppStorage("desktopIconProblem") private var finderIssue = false
+    @discardableResult
+    static func restore(_ selection:String? = nil) -> Bool {
+        let key = selection ?? ud.string(forKey:"desktopIcon") ?? "Icon"
+        guard variants.contains(key), let file = Bundle.main.url(forResource:key,withExtension:"png",subdirectory:"Media"),
+              let image = NSImage(contentsOf:file) else { return false }
+        let custom:NSImage? = key == "Icon" ? nil : image
+        if selection != nil || key != "Icon" || ud.bool(forKey:"desktopIconProblem") {
+            let success = FinderIcon.apply(custom,to:Bundle.main.bundleURL)
+            ud.set(!success,forKey:"desktopIconProblem")
+            if !success && selection != nil { return false }
         }
+        NSApp.applicationIconImage = custom
+        return true
     }
     #endif
     func select(_ key:String) {
         #if os(iOS)
+        guard key != chosen else { return }
         guard UIApplication.shared.supportsAlternateIcons else { problem = "Смена значка недоступна на этом устройстве"; return }
         UIApplication.shared.setAlternateIconName(key == "Icon" ? nil : key) { error in
             DispatchQueue.main.async {
-                problem = error?.localizedDescription ?? ""
                 chosen = UIApplication.shared.alternateIconName ?? "Icon"
+                problem = error?.localizedDescription ?? (chosen == key ? "" : "iOS не подтвердила смену значка. Проверьте подпись приложения.")
             }
         }
         #else
-        chosen = key
-        Self.restore()
+        if Self.restore(key) { chosen = key }
         #endif
     }
     var body: some View {
         VStack(alignment:.leading,spacing:10) {
             Text("Иконка приложения").font(.headline)
+                #if os(iOS)
+                .onAppear { chosen = UIApplication.shared.alternateIconName ?? "Icon" }
+                .onReceive(NotificationCenter.default.publisher(for:UIApplication.didBecomeActiveNotification)) { _ in
+                    chosen = UIApplication.shared.alternateIconName ?? "Icon"
+                }
+                #endif
             HStack(spacing:6) {
                 ForEach(Self.variants.indices,id:\.self) { i in
                     let key = Self.variants[i]
@@ -222,7 +237,13 @@ struct IconChoice: View {
                     }.buttonStyle(.plain)
                 }
             }
+            #if os(macOS)
+            if finderIssue {
+                Text("Не удалось изменить значок в Finder. Переместите приложение в доступную для записи папку «Программы» и повторите выбор.").font(.caption).foregroundStyle(.secondary)
+            }
+            #else
             if !problem.isEmpty { Text(problem).foregroundStyle(.secondary).font(.caption) }
+            #endif
         }
     }
 }
