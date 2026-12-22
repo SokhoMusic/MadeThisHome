@@ -57,7 +57,7 @@ struct HomeReport: View {
     func index(_ v:Int?) -> String { v.map { String($0)+" / 100" } ?? "Нет данных" }
     var conditions:[String:[Double]] {
         var dict = [String:[Double]]()
-        for d in model.allDevices where d.online && !d.isKettle && ["sensor","climate","other"].contains(d.cat) {
+        for d in model.allDevices where d.online && d.roomSensor {
             for p in d.props where p.updated == 0 || Date().timeIntervalSince1970-p.updated < 3600 { dict[p.instance,default:[]].append(p.value) }
         }
         return dict
@@ -65,8 +65,8 @@ struct HomeReport: View {
     var scores:some View {
         let result = Comfort.scores(conditions)
         return HStack {
-            badge("Воздух · CO₂",result.0,"wind")
-            badge("Комфорт",result.1,"house.fill")
+            if result.0 != nil { badge("Воздух · CO₂",result.0,"wind") }
+            if result.1 != nil { badge("Комфорт",result.1,"house.fill") }
         }
     }
     func badge(_ title:String,_ score:Int?,_ symbol:String) -> some View {
@@ -116,8 +116,8 @@ struct HomeReport: View {
         let title = dfmt("dd MMM").string(from:start)+" – "+dfmt("dd MMM").string(from:end.addingTimeInterval(-1))
         return VStack(alignment:.leading,spacing:9) {
             Stepper(title,value:$week,in:0...51)
-            Text(total(span)).bold()
-            Text("Включений: \(switches.filter(\.on).count) · выключений: \(switches.filter { !$0.on }.count)")
+            if hasPower { Text(total(span)).bold() }
+            if hasSwitch { Text("Включений: \(switches.filter(\.on).count) · выключений: \(switches.filter { !$0.on }.count)") }
             ForEach(["temperature","humidity","co2_level"],id:\.self) { key in
                 if let value = average(key,span) { Text(propTitle(key)+" · "+fmtMetric(key,value)) }
             }
@@ -126,7 +126,7 @@ struct HomeReport: View {
     }
     func average(_ key:String,_ span:DateInterval) -> Double? {
         var values = [Double]()
-        for d in model.allDevices where ["sensor","climate","other"].contains(d.cat) && !d.isKettle {
+        for d in model.allDevices where d.roomSensor {
             let points = model.history[d.id+"|"+key] ?? []
             for p in points where p[0] >= span.start.timeIntervalSince1970 && p[0] < span.end.timeIntervalSince1970 { values.append(p[1]) }
         }
@@ -136,7 +136,7 @@ struct HomeReport: View {
         VStack(alignment:.leading,spacing:8) {
             Picker("Устройство",selection:$selected) {
                 Text("Все").tag("")
-                ForEach(model.allDevices) { d in Text(d.name).tag(d.id) }
+                ForEach(model.allDevices.filter{$0.on != nil}) { d in Text(d.name).tag(d.id) }
             }
             if rows.isEmpty { Text("Переключений пока нет") }
             ForEach(rows.prefix(displayed)) { event in
@@ -152,20 +152,34 @@ struct HomeReport: View {
             Text("Время обнаружения изменения. Приложение хранит до 5 000 последних событий.").font(.caption).foregroundStyle(.secondary)
         }.padding(.top,8)
     }
+    var hasPower:Bool { model.allDevices.contains { d in d.props.contains { $0.instance == "power" } } }
+    var hasSwitch:Bool { model.allDevices.contains { $0.on != nil } }
     var body: some View {
-        VStack(alignment:.leading,spacing:10) {
-            scores
-            VStack(alignment:.leading,spacing:12) {
-                DisclosureGroup("Отчёт за неделю") { weekReport }
-                Divider()
-                DisclosureGroup("Электричество и тариф") { bill }
-                Divider()
-                DisclosureGroup("История переключений") { events }
-                Divider()
-                DisclosureGroup("Как считаются оценки") {
-                    Text("Воздух оценивается по CO₂ от 100 при 600 ppm до 0 при 2000 ppm. Комфорт — среднее доступных оценок CO₂, температуры и влажности. Оптимумы 20–24 °C и 40–60 %. Это ориентир, а не официальный индекс качества воздуха.").font(.caption)
-                }
-            }.font(.subheadline).card()
+        let climate = Comfort.scores(conditions).1 != nil
+        if hasPower || hasSwitch || climate {
+            VStack(alignment:.leading,spacing:10) {
+                if climate { scores }
+                VStack(alignment:.leading,spacing:12) {
+                    DisclosureGroup("Отчёт за неделю") { weekReport }
+                    if hasPower {
+                        Divider()
+                        DisclosureGroup("Электричество и тариф") { bill }
+                    }
+                    if hasSwitch {
+                        Divider()
+                        DisclosureGroup("История переключений") { events }
+                    }
+                    if climate {
+                        Divider()
+                        DisclosureGroup("Как считаются оценки") {
+                            Text("Комфорт — среднее доступных оценок температуры, влажности и CO₂. Оптимумы 20–24 °C и 40–60 %.").font(.caption)
+                            if conditions["co2_level"] != nil {
+                                Text("Воздух оценивается от 100 при 600 ppm до 0 при 2000 ppm.").font(.caption)
+                            }
+                        }
+                    }
+                }.font(.subheadline).card()
+            }
         }
     }
 }

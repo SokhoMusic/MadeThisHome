@@ -2,23 +2,32 @@ import SwiftUI
 
 struct RoomAir {
     let temperature,humidity,carbon:Double?
+    let stale:Bool
+    let names:[String]
+    var hasValues:Bool { temperature != nil || humidity != nil || carbon != nil }
     init(_ room:Room, now:Date = Date()) {
-        let sensors = room.devices.filter {
-            $0.online && !$0.isKettle && ["sensor","climate","other"].contains($0.cat)
+        var readings = [String:[Double]]()
+        var old = false
+        var sources = [String]()
+        let valid:[String:ClosedRange<Double>] = ["temperature":-50...65,"humidity":0...100,"co2_level":1...100000]
+        for device in room.devices where device.roomSensor {
+            var included = false
+            for prop in device.props {
+                guard let range = valid[prop.instance],range.contains(prop.value) else { continue }
+                if !device.online || (prop.updated > 0 && !(-300...3600).contains(now.timeIntervalSince1970-prop.updated)) { old = true }
+                readings[prop.instance,default:[]].append(prop.value)
+                included = true
+            }
+            if included { sources.append(device.name) }
         }
-        func mean(_ key:String,_ valid:ClosedRange<Double>) -> Double? {
-            Comfort.mean(sensors.compactMap { device in
-                device.props.first { p in
-                    p.instance == key && valid.contains(p.value) &&
-                    (p.updated == 0 || (-300...3600).contains(now.timeIntervalSince1970-p.updated))
-                }?.value
-            })
-        }
-        temperature = mean("temperature",-50...65)
-        humidity = mean("humidity",0...100)
-        carbon = mean("co2_level",1...100000)
+        names = sources
+        stale = old
+        temperature = Comfort.mean(readings["temperature"] ?? [])
+        humidity = Comfort.mean(readings["humidity"] ?? [])
+        carbon = Comfort.mean(readings["co2_level"] ?? [])
     }
     var tips:[String] {
+        if stale { return [] }
         var result:[String] = []
         if let c = carbon,c >= 1000 { result.append("CO₂ \(Int(c)) ppm · Проветрите комнату") }
         if let h = humidity {
@@ -43,20 +52,25 @@ struct RoomAir {
 struct ClimateMap:View {
     let rooms:[Room]
     var body:some View {
-        VStack(alignment:.leading,spacing:10) {
+        let visible = rooms.filter { RoomAir($0).hasValues }
+        if !visible.isEmpty { VStack(alignment:.leading,spacing:10) {
             Label("Тепловая карта",systemImage:"thermometer.medium").font(.headline)
             LazyVGrid(columns:[GridItem(.adaptive(minimum:124))],spacing:7) {
-                ForEach(rooms) { r in
+                ForEach(visible) { r in
                     let air = RoomAir(r)
                     VStack(alignment:.leading,spacing:5) {
                         Text(r.name).font(.caption.bold()).lineLimit(1)
-                        Text(air.label).font(.title2.bold()).monospacedDigit()
+                        if air.temperature != nil { Text(air.label).font(.title2.bold()).monospacedDigit() }
+                        if let h = air.humidity { Label(String(format:"%.0f%%",h),systemImage:"humidity").font(.subheadline) }
+                        if let c = air.carbon { Text("CO₂ · " + String(Int(c)) + " ppm").font(.caption) }
+                        Text(air.names.joined(separator:", ")).font(.caption2).foregroundStyle(.secondary)
+                        if air.stale { Label("Есть старые данные",systemImage:"clock").font(.caption2) }
                     }.padding(12).frame(maxWidth:.infinity,alignment:.leading)
                         .background(LinearGradient(colors:[air.tone.opacity(0.52),air.tone.opacity(0.12)],startPoint:.topLeading,endPoint:.bottomTrailing),in:RoundedRectangle(cornerRadius:16))
                 }
             }
-            Text("Синий — ниже 18°, голубой — до 21°, бирюзовый — до 25°, оранжевый — до 28°, красный — от 28°. Серый — нет данных.").font(.caption2).foregroundStyle(.secondary)
-            ForEach(rooms) { room in
+            Text("Синий — ниже 18°, голубой — до 21°, бирюзовый — до 25°, оранжевый — до 28°, красный — от 28°. Серый — есть другие показания без температуры.").font(.caption2).foregroundStyle(.secondary)
+            ForEach(visible) { room in
                 let air = RoomAir(room)
                 if !air.tips.isEmpty {
                     Divider()
@@ -67,6 +81,6 @@ struct ClimateMap:View {
                 }
             }
             Text("Подсказки появляются при CO₂ от 1000 ppm или влажности вне 35–65%. Используем среднее по доступным датчикам комнаты.").font(.caption).foregroundStyle(.secondary)
-        }.card()
+        }.card() }
     }
 }

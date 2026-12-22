@@ -1,6 +1,7 @@
 #!/bin/bash
 set -euo pipefail
 cd "$(dirname "$0")/.."
+if [ "${HOME_TEST:-}" != true ]; then test -s YandexClientID.txt; fi
 mkdir -p build/{sparkle,AppIcon.iconset} dist
 if [ ! -f build/Sparkle.tar.xz ]; then
   curl -fLsS --retry 3 https://github.com/sparkle-project/Sparkle/releases/download/2.11.0/Sparkle-2.11.0.tar.xz -o build/Sparkle.tar.xz
