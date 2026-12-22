@@ -1178,6 +1178,20 @@ func udBool(_ k: String, _ def: Bool) -> Bool {
 // MARK: - Модель данных и обращение к API
 
 final class HomeModel: ObservableObject {
+    @Published var look = Look.load() {
+        didSet {
+            ud.set(try? JSONEncoder().encode(look),forKey:"look")
+            CloudPreferences.shared.save()
+            if oldValue.symbols != look.symbols { publishSnapshot() }
+        }
+    }
+    @Published var cloudNote = "Для синхронизации нужна подпись с правами iCloud"
+    @Published var syncCloud = ud.bool(forKey:"cloudSync") {
+        didSet {
+            ud.set(syncCloud,forKey:"cloudSync")
+            if syncCloud { CloudPreferences.shared.start(self) }
+        }
+    }
     @Published var token: String? = Keychain.get() {
         didSet {
             QuickAccess.share(token)
@@ -1230,12 +1244,12 @@ final class HomeModel: ObservableObject {
     @Published var barBusy: Bool = udBool("barBusy", true) { didSet { ud.set(barBusy, forKey: "barBusy"); notifyStatus() } }
     @Published var hoverOpen: Bool = udBool("hoverOpen", true) { didSet { ud.set(hoverOpen, forKey: "hoverOpen") } }
     @Published var hoverTiles: Bool = udBool("hoverTiles", true) { didSet { ud.set(hoverTiles, forKey: "hoverTiles") } }
-    @Published var doneSound: Bool = udBool("doneSound", true) { didSet { ud.set(doneSound, forKey: "doneSound") } }
-    @Published var showOffline: Bool = udBool("showOffline", true) { didSet { ud.set(showOffline, forKey: "showOffline") } }
+    @Published var doneSound: Bool = udBool("doneSound", true) { didSet { ud.set(doneSound, forKey: "doneSound"); CloudPreferences.shared.save() } }
+    @Published var showOffline: Bool = udBool("showOffline", true) { didSet { ud.set(showOffline, forKey: "showOffline"); CloudPreferences.shared.save() } }
 
     var badCaps: Set<String> = Set((ud.array(forKey: "badCaps") as? [String]) ?? []) { didSet { ud.set(Array(badCaps), forKey: "badCaps") } }
-    @Published var favs: [String] = (ud.array(forKey: "favs") as? [String]) ?? [] { didSet { publishSnapshot(); ud.set(favs, forKey: "favs") } }
-    @Published var roomOrder: [String] = (ud.array(forKey: "roomOrder") as? [String]) ?? [] { didSet { ud.set(roomOrder, forKey: "roomOrder") } }
+    @Published var favs: [String] = (ud.array(forKey: "favs") as? [String]) ?? [] { didSet { publishSnapshot(); ud.set(favs, forKey: "favs"); CloudPreferences.shared.save() } }
+    @Published var roomOrder: [String] = (ud.array(forKey: "roomOrder") as? [String]) ?? [] { didSet { ud.set(roomOrder, forKey: "roomOrder"); CloudPreferences.shared.save() } }
 
     let server = AuthServer()
     var timer: Timer?
@@ -1277,7 +1291,7 @@ final class HomeModel: ObservableObject {
     }
     @Published var checkingUpdate = false
     @Published var updateMsg: String? = nil
-    @Published var autoUpdateCheck: Bool = udBool("autoUpdateCheck", true) { didSet { ud.set(autoUpdateCheck, forKey: "autoUpdateCheck") } }
+    @Published var autoUpdateCheck: Bool = udBool("autoUpdateCheck", true) { didSet { ud.set(autoUpdateCheck, forKey: "autoUpdateCheck"); CloudPreferences.shared.save() } }
     @Published var lastUpdateCheck: Date? = ud.object(forKey: "lastUpdateCheck") as? Date
 
     static func versionParts(_ v: String) -> [Int] {
@@ -1374,6 +1388,7 @@ final class HomeModel: ObservableObject {
             self?.error = msg
         }
         loadHistory()
+        CloudPreferences.shared.start(self)
         QuickAccess.share(token)
     }
 
@@ -1709,7 +1724,8 @@ final class HomeModel: ObservableObject {
     var visibleRooms: [Room] {
         var out: [Room] = []
         for r in scopedRooms {
-            var ds = r.devices
+            let ids = sortedIDs(r.devices.map(\.id),room:r.id)
+            var ds = ids.compactMap { id in r.devices.first { $0.id == id } }
             if let f = filter { ds = ds.filter { f == "offline" ? !$0.online : $0.cat == f } }
             else if !showOffline { ds = ds.filter { $0.online } }
             if !ds.isEmpty { var c = r; c.devices = ds; out.append(c) }
@@ -2422,7 +2438,16 @@ final class HomeModel: ObservableObject {
         return ["type": "devices.capabilities.on_off", "state": ["instance": "on", "value": on]]
     }
 
+    func feedback() {
+        guard look.haptics else { return }
+        #if os(iOS)
+        UIImpactFeedbackGenerator(style:.light).impactOccurred()
+        #else
+        NSHapticFeedbackManager.defaultPerformer.perform(.alignment,performanceTime:.now)
+        #endif
+    }
     func setOn(_ id: String, _ on: Bool) {
+        feedback()
         hold(id, "on") { $0.on = on }
         watchUntil[id] = Date().addingTimeInterval((device(id)?.isKettle ?? false) ? 600 : 20)
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.2) { [weak self] in self?.schedule() }
@@ -2506,6 +2531,7 @@ final class HomeModel: ObservableObject {
     }
 
     func run(_ s: Scen) {
+        feedback()
         ranScenario = s.id
         api("POST", "/scenarios/\(s.id)/actions", [:]) { [weak self] code, _ in
             guard let m = self else { return }
@@ -3777,9 +3803,10 @@ struct Tile: View {
         let key = ctx + "|" + d.id
         let lit = (d.on ?? false) && d.online
         let hot = m.hover == key || m.quickID == key
-        let acc = accentOf(d)
+        let custom = m.look.color(d.id)
+        let acc = custom?.opacity(lit ? 1 : 0.28) ?? accentOf(d)
         ZStack(alignment: .topLeading) {
-            RoundedRectangle(cornerRadius: 20, style: .continuous).fill(hot ? tileHover : tileBG)
+            TileSurface(glass:m.look.glass,hot:hot)
             if let a = acc {
                 // мягкий рассеянный свет от устройства, без резких заливок
                 SoftLight(color: a)
@@ -3789,7 +3816,11 @@ struct Tile: View {
             VStack(alignment: .leading, spacing: 0) {
                 HStack(alignment: .top, spacing: 0) {
                     ZStack(alignment: .bottomTrailing) {
-                        DevImage(d: d, size: 62)
+                        if let symbol = m.look.symbols[d.id] {
+                            Image(systemName:symbol).font(.system(size:27,weight:.medium))
+                                .foregroundStyle(.white).frame(width:54,height:54)
+                                .background(lit ? (custom ?? purple) : Color.gray,in:RoundedRectangle(cornerRadius:17))
+                        } else { DevImage(d: d, size: 62) }
                         if d.busy {
                             BusyRing(progress: d.progress).frame(width: 66, height: 66)
                             FlameBadge().offset(x: 6, y: 6)
@@ -3834,8 +3865,14 @@ struct Tile: View {
                 }
             }
         }
-        .frame(height: 152)
+        .frame(height:CGFloat(m.look.sizes[d.id] ?? m.look.height))
+        .animation(.easeInOut(duration:0.32),value:lit)
         .contentShape(Rectangle())
+        .draggable("made-home:"+d.id)
+        .dropDestination(for:String.self) { payload,_ in
+            guard let first = payload.first else { return false }
+            return m.reorder(first,onto:d,favorite:ctx == "fav")
+        }
 #if os(macOS)
         .onHover { h in
             if h {
@@ -3850,6 +3887,8 @@ struct Tile: View {
 
         .onTapGesture { m.openDetail(d.id) }
         .contextMenu {
+            StyleMenu(model:m,id:d.id)
+            Divider()
             Button(m.isFav(d.id) ? "Убрать из избранного" : "Добавить в избранное") { m.toggleFav(d.id) }
             if m.isFav(d.id) && ctx == "fav" {
                 Button("Сдвинуть левее") { m.moveFav(d.id, -1) }
@@ -4025,7 +4064,7 @@ struct RoomSection: View {
                             .frame(width: 110, alignment: .trailing)
                     }.buttonStyle(.plain).focusable(false)
                 }
-            }
+            }.padding(.trailing,54)
             if !closed {
                 LazyVGrid(columns: cols, spacing: 10) {
                     ForEach(room.devices) { d in
@@ -4034,6 +4073,7 @@ struct RoomSection: View {
                 }
             }
         }
+        .modifier(RoomPhoto(id:room.id))
 #if os(macOS)
         .onHover { h in
             if h { m.hoverRoom = room.id } else if m.hoverRoom == room.id { m.hoverRoom = nil }
@@ -5597,6 +5637,7 @@ struct SettingsView: View {
                     }
                     .card()
 
+                    Extras(m:m)
 #if os(macOS)
                     SectionTitle(text: "Строка меню", symbol: "menubar.rectangle")
                     VStack(alignment: .leading, spacing: 12) {
@@ -5877,6 +5918,7 @@ struct TabButton: View {
 struct RootView: View {
     @ObservedObject var m: HomeModel
     var onQuit: () -> Void
+    var wide = false
 
     var body: some View {
         let busy = m.busyDevices
@@ -5903,6 +5945,11 @@ struct RootView: View {
                     }
                     .frame(width: 20, height: 20)
                     if m.token != nil {
+                        #if os(macOS)
+                        if !wide {
+                            Button { DesktopTools.shared.open() } label: { Image(systemName:"arrow.up.left.and.arrow.down.right").frame(width:30,height:30) }.buttonStyle(.plain).help("Большое окно")
+                        }
+                        #endif
                         Button(action: { m.quickID = nil; m.detailID = nil; m.tab = m.tab == 3 ? 0 : 3 }) {
                             ZStack {
                                 Circle().fill(m.tab == 3 ? purple : tileBG).frame(width: 34, height: 34)
@@ -5986,11 +6033,13 @@ struct RootView: View {
             }
         }
 #if os(macOS)
-        .frame(width: 500, height: panelHeight())
+        .frame(width: wide ? nil : 500, height: wide ? nil : panelHeight())
+        .frame(maxWidth: .infinity, maxHeight:.infinity)
 #else
         .frame(maxWidth: .infinity, maxHeight: .infinity)
 #endif
-        .background(pageBG)
+        .background(m.look.theme == "OLED" ? Color.black : pageBG)
+        .preferredColorScheme(m.look.scheme)
 #if os(macOS)
         .onExitCommand {
             if m.quickID != nil { m.quickID = nil }
@@ -6111,6 +6160,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     func applicationDidFinishLaunching(_ n: Notification) {
+        DesktopTools.shared.setup(model)
 
         item = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
         item.button?.imagePosition = .imageLeft
@@ -6136,7 +6186,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
         NotificationCenter.default.addObserver(forName: NSPopover.didCloseNotification, object: pop, queue: .main) { [weak self] _ in
             self?.watch?.invalidate()
-            self?.model.closed()
+            if DesktopTools.shared.window?.isVisible != true { self?.model.closed() }
         }
         if model.token != nil { model.refresh() }
         model.autoCheckUpdateIfNeeded()

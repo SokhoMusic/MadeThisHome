@@ -8,7 +8,7 @@ import UIKit
 #endif
 
 #if os(macOS)
-let deviceColumns = Array(repeating: GridItem(.flexible(), spacing: 10), count: 3)
+let deviceColumns = [GridItem(.adaptive(minimum: 140), spacing: 10)]
 #else
 let deviceColumns = [GridItem(.adaptive(minimum: 135), spacing: 10)]
 #endif
@@ -27,6 +27,9 @@ extension HomeModel {
     }
 
     func publishSnapshot() {
+        #if os(macOS)
+        DesktopTools.shared.index()
+        #endif
         #if os(iOS)
         let active = token == nil ? [] : busyDevices
         Task { @MainActor in LiveMonitor.refresh(active) }
@@ -36,7 +39,7 @@ extension HomeModel {
         var tiles: [HomeTile] = token == nil ? [] : ordered.map { d in
             let action = d.on != nil && ["light","socket","switch"].contains(d.cat)
             let detail = tileBits(d).prefix(2).map(\.text).joined(separator:" · ")
-            return HomeTile(id:d.id,title:d.name,symbol:d.symbol,
+            return HomeTile(id:d.id,title:d.name,symbol:look.symbols[d.id] ?? d.symbol,
                             value:detail.isEmpty ? (d.on == true ? "Включено" : "Выключено") : detail,
                             lit:d.online && d.on == true,actionable:action)
         }

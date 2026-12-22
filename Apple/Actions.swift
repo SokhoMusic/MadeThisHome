@@ -50,7 +50,7 @@ enum QuickAccess {
         #if HOME_EXTENSION
         let token = sharedToken()
         #else
-        let token = Keychain.get()
+        let token = Keychain.get() ?? sharedToken()
         #endif
         guard let token, let url = URL(string:"https://api.iot.yandex.net/v1.0/"+path) else { throw QuickError.setup }
         var req = URLRequest(url:url,cachePolicy:.reloadIgnoringLocalCacheData,timeoutInterval:12)
@@ -138,7 +138,7 @@ struct RunHome: AppIntent {
 #if !HOME_EXTENSION
 struct HomeShortcuts: AppShortcutsProvider {
     static var appShortcuts: [AppShortcut] {
-        AppShortcut(intent:RunHome(),phrases:["Управлять домом в \(.applicationName)","Запусти \(.$target) в \(.applicationName)"],shortTitle:"Управлять домом",systemImageName:"house.fill")
+        AppShortcut(intent:RunHome(),phrases:["Управлять домом в \(.applicationName)","Запусти \(\.$target) в \(.applicationName)"],shortTitle:"Управлять домом",systemImageName:"house.fill")
     }
 }
 #endif

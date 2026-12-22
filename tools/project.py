@@ -43,7 +43,7 @@ for platform, app, group in [('iOS','Phone',os.getenv('IOS_GROUP') or 'group.hom
                 props.update(NSSupportsLiveActivities=True,
                     NSLocationWhenInUseUsageDescription='Определить выбранное вами место для выключения света при выходе.',
                     NSLocationAlwaysAndWhenInUseUsageDescription='Выключать выбранные лампы при выходе из зоны дома, даже когда приложение закрыто.')
-                settings.update(ASSETCATALOG_COMPILER_APPICON_NAME='AppIcon')
+                settings.update(ASSETCATALOG_COMPILER_APPICON_NAME='AppIcon',ASSETCATALOG_COMPILER_ALTERNATE_APPICON_NAMES='Midnight')
                 props.update(UILaunchScreen={},UISupportedInterfaceOrientations=['UIInterfaceOrientationPortrait'],
                     UIApplicationSceneManifest=dict(UIApplicationSupportsMultipleScenes=False))
             else:
@@ -73,3 +73,8 @@ info=dict(version=1,author='xcode')
 (icons/'Contents.json').write_text(json.dumps(dict(info=info,images=[dict(idiom='universal',platform='ios',size='1024x1024',filename='Icon.png')])))
 shutil.copy('Media/Icon.png',icons)
 Path('project.json').write_text(json.dumps(project,indent=2))
+
+alt = catalog/'Midnight.appiconset'
+alt.mkdir(exist_ok=True)
+shutil.copy(icons/'Contents.json',alt)
+shutil.copy('Media/Midnight.png',alt/'Icon.png')
