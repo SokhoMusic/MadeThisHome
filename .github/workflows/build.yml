@@ -8,11 +8,11 @@ permissions:
   contents: read
 concurrency:
   group: release-main
-  cancel-in-progress: false
+  cancel-in-progress: true
 jobs:
   build:
     if: github.ref == 'refs/heads/main'
-    runs-on: macos-15
+    runs-on: macos-latest
     timeout-minutes: 35
     steps:
       - uses: actions/checkout@v4
@@ -24,6 +24,7 @@ jobs:
           SPARKLE_PUBLIC_KEY: ${{ vars.SPARKLE_PUBLIC_KEY }}
           IOS_GROUP: ${{ vars.IOS_GROUP }}
           MAC_GROUP: ${{ vars.MAC_GROUP }}
+      - run: python3 tools/verify.py
       - name: Sign Mac update
         env:
           SPARKLE_PRIVATE_KEY: ${{ secrets.SPARKLE_PRIVATE_KEY }}
