@@ -1,0 +1,31 @@
+name: Portable downloads
+on:
+  push:
+    branches: [main]
+    paths: ['Portable/packages/**', '.github/workflows/portable.yml']
+  workflow_run:
+    workflows: ['Made This Home']
+    branches: [main]
+    types: [completed]
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  publish:
+    if: github.event_name != 'workflow_run' || github.event.workflow_run.conclusion == 'success'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+          persist-credentials: false
+      - name: Attach verified packages to the current release
+        working-directory: Portable/packages
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          sha256sum --check SHA256SUMS
+          unzip -tq MadeThisHome.apk
+          unzip -tq MadeThisHome-Windows.zip
+          tag=$(gh release view --repo "$GITHUB_REPOSITORY" --json tagName --jq .tagName)
+          gh release upload "$tag" MadeThisHome.apk MadeThisHome-Windows.zip SHA256SUMS --repo "$GITHUB_REPOSITORY" --clobber

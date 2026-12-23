@@ -2,9 +2,11 @@
 
 <img src="Media/Icon.png" width="100" alt="Made This Home"> <img src="Media/Midnight.png" width="100" alt="Полночь"> <img src="Media/Violet.png" width="100" alt="Ирис"> <img src="Media/Cream.png" width="100" alt="Крем">
 
-Неофициальный клиент умного дома Яндекса для iPhone с iOS 17 и Mac с macOS 14 или новее. Основан на [YaHome 1.10.4](https://github.com/Lenar111/YaHome/tree/90dbf3130232be9f43e7bcbb095ff7a6c2311640) Ленара Абдрахманова. Лицензия MIT. Проект не связан с Яндексом.
+Неофициальный клиент умного дома Яндекса для iPhone, Mac, Android и Windows. Основан на [YaHome 1.10.4](https://github.com/Lenar111/YaHome/tree/90dbf3130232be9f43e7bcbb095ff7a6c2311640) Ленара Абдрахманова. Лицензия MIT. Проект не связан с Яндексом.
 
 [Скачать для iPhone (IPA)](https://github.com/SokhoMusic/MadeThisHome/releases/latest/download/MadeThisHome.ipa) · [Скачать для Mac (ZIP)](https://github.com/SokhoMusic/MadeThisHome/releases/latest/download/MadeThisHome-Mac.zip)
+[Android (APK)](https://github.com/SokhoMusic/MadeThisHome/raw/refs/heads/main/Portable/packages/MadeThisHome.apk) · [Windows x64 (ZIP)](https://github.com/SokhoMusic/MadeThisHome/raw/refs/heads/main/Portable/packages/MadeThisHome-Windows.zip) · [Возможности и установка](Portable/README.md)
+
 [Последняя версия](https://github.com/SokhoMusic/MadeThisHome/releases/latest) · [Состояние сборки](https://github.com/SokhoMusic/MadeThisHome/actions)
 
 ## iPhone
