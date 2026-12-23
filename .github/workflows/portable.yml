@@ -1,18 +1,11 @@
 name: Portable downloads
 on:
-  push:
-    branches: [main]
-    paths: ['Portable/packages/**', '.github/workflows/portable.yml']
-  workflow_run:
-    workflows: ['Made This Home']
-    branches: [main]
-    types: [completed]
   workflow_dispatch:
 permissions:
   contents: write
 jobs:
   publish:
-    if: github.event_name != 'workflow_run' || github.event.workflow_run.conclusion == 'success'
+    if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4

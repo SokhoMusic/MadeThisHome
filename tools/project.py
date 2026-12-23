@@ -5,6 +5,13 @@ build = Path('build')
 build.mkdir(exist_ok=True)
 version = Path('VERSION').read_text().strip()
 assert re.fullmatch(r'\d+\.\d+\.\d+',version)
+# The Apple demo is self-contained. Only local presentation helpers are shared.
+import base64
+ui=Path('Portable/ui')
+helpers=(ui/'app.js').read_text().split('let seq=0')[0]
+script=helpers+"\nconst brand='<div class=\"brand\">'+logo+'<span>Made This Home</span></div>';\n"+(ui/'demo.js').read_text()+"\nstartDemo(root,()=>window.webkit.messageHandlers.closeDemo.postMessage('exit'))"
+html=(ui/'index.html').read_text().replace('__VERSION__',version).replace('__SCRIPT__',script).replace('__STYLE__',(ui/'style.css').read_text()).replace('__ICON__',base64.b64encode(Path('Media/Icon.png').read_bytes()).decode())
+(build/'Demo.html').write_text(html)
 variants = sorted(f.stem for f in Path("Media").glob("*.png") if f.stem != "Icon")
 public = Path('Desktop/public.txt').read_text().strip()
 oauth = Path("YandexClientID.txt")
@@ -26,7 +33,7 @@ for platform, app in [('iOS','Phone'),('macOS','Desktop')]:
     if mobile: settings.update(TARGETED_DEVICE_FAMILY='1',SUPPORTS_MACCATALYST='NO')
     props.update(CFBundleURLTypes=[dict(CFBundleURLSchemes=['madethishome'],CFBundleURLName='MadeThisHome')])
     deps = []
-    src = ['Sources','Apple','LICENSE','NOTICE.md']
+    src = ['Sources','Apple','LICENSE','NOTICE.md',{'path':'build/Demo.html','buildPhase':'resources'}]
     if mobile:
         src.append('build/Phone.xcassets')
         props.update(

@@ -51,6 +51,8 @@ jobs:
             echo "Version already released. Increase VERSION for the next release."
             exit 0
           fi
+          (cd Portable/packages && sha256sum -c SHA256SUMS)
+          cp Portable/packages/MadeThisHome.apk Portable/packages/MadeThisHome-Windows.zip Portable/packages/SHA256SUMS dist/
           gh release create "v$version" dist/* --target "$GITHUB_SHA" --title "Made This Home $version" --notes-file RELEASE.md
       - name: Publish signed feed when the signing secret is configured
         env:

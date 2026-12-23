@@ -22,6 +22,7 @@ for phone in [True,False]:
             else: assert magic in (0xcffaedfe,0xcafebabe,0xcafebabf),target
         print(target,version,z.getinfo(target).file_size)
         art = app + ('' if phone else 'Resources/') + 'Media/'
+        assert b"function startDemo" in z.read(app+("" if phone else "Resources/")+"Demo.html")
         assert len({z.read(art+key+".jpg") for key in ["Spring","Summer","Autumn","Winter"]}) == 4
         variants = ['Icon']+sorted(f.stem for f in Path('Media').glob('*.png') if f.stem!='Icon')
         assert len({z.read(art+key+'.png') for key in variants}) == len(variants) == 18

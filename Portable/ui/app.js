@@ -42,16 +42,6 @@ function display(k,v){
  const events={detected:'Обнаружено',not_detected:'Нет',opened:'Открыто',closed:'Закрыто',low:'Низкий заряд',normal:'Норма',leak:'Протечка',dry:'Сухо'}
  return typeof v==='number'?Number(v.toFixed(1)).toLocaleString('ru')+units[k][1]:esc(events[v]||v)
 }
-function fixture(){
- const property=(instance,value)=>({state:{instance,value}})
- const cap=(key,instance,value)=>({type:'devices.capabilities.'+key,...property(instance,value)})
- const device=(id,name,room,type,on,level)=>({id,name,room,type:'devices.types.'+type,capabilities:[cap('on_off','on',on),...(level?[cap('range','brightness',level)]:[])]})
- const sensor=(id,room,t,h,b)=>({id,room,type:'devices.types.sensor.climate',name:'Датчик климата',properties:[property('temperature',t),property('humidity',h),property('battery_level',b)]})
- return {rooms:[{id:'a',name:'Гостиная'},{id:'b',name:'Спальня'}],devices:[
- device('lamp','Настольная лампа','a','light',true,76),device('plug','Розетка у окна','a','socket',false),sensor('air','a',22.5,45,81),
- device('night','Ночник','b','light',false,35),sensor('air2','b',20.3,51,16),{...device('tv','Телевизор','b','media_device',false),state:'offline'}],
- scenarios:[{id:'evening',name:'Вечер дома'},{id:'off',name:'Всё выключить'}]}
-}
 function rooms(){
  const out=(data.rooms||[]).filter(r=>!house||!r.household_id||r.household_id===house).map(r=>({...r,items:[]}))
  const other={name:'Без комнаты',items:[]},seen=new Set()
@@ -108,14 +98,15 @@ function stats(rs){
  return (climate.length?'<h2>Климат по комнатам</h2>'+climate.join(''):'')+'<h2>Диагностика</h2>'+panel(alerts.join('')||'По доступным данным проблем нет')
 }
 function render(){
+ if(demo)return
  items=[]
  const update=latest?'<div class="note">Доступна версия '+esc(latest)+button('update','Обновить','Скачать','')+'</div>':''
- if(!logged&&!demo){
+ if(!logged){
   root.innerHTML='<div class="login">'+logo+'<h1>Made This Home</h1><p>Свет, климат и сценарии вашего дома в одном месте.</p>'+button(loginPending?'cancel':'login','Яндекс ID',loginPending?'Отменить вход':'<span class="ya">Я</span> Войти через Яндекс ID','primary')+(!loginPending?button('demo','Деморежим','Попробовать без входа',''):'')+'<small>Версия '+version+'</small>'+update+'</div>';return
  }
  const rs=rooms(),dev=rs.flatMap(r=>r.items),sc=scenes(),houses=data.households||[]
  let html='<header class="row">'+brand+button('refresh','Обновить данные',icon('refresh'))+'</header>'+update
- if(demo)html+='<div class="note">Демонстрационный дом'+button('logout','Выйти','Выйти','')+'</div>'
+
  if(notice)html+=panel(esc(notice))
  html+='<div class="hero"><h1>'+tabs[page]+'</h1>'+(page===0?'<p>Устройств · '+dev.length+'　 Включено · '+dev.filter(d=>online(d)&&power(d)?.state?.value).length+'</p>':'')+'</div>'
  if(houses.length>1&&page!==3)html+='<select aria-label="Дом" id="house">'+houses.map(h=>'<option value="'+esc(h.id)+'" '+(house===h.id?'selected':'')+'>'+esc(h.name)+'</option>').join('')+'</select>'
@@ -130,7 +121,7 @@ function render(){
   html+=groups||panel(busy?'Загружаем дом…':'Нет подходящих устройств')
  }else if(page===1)html+=group('Мои сценарии',sc.map(d=>card(d,true)).join(''))||panel('Сценариев пока нет')
  else if(page===2)html+=stats(rs)
- else html+=panel('<b>Оформление</b><div class="line">Светлая тема'+button('theme','Сменить тему',document.body.classList.contains('light')?'Выкл.':'Вкл.','')+'</div>')+panel('<b>Умное избранное</b><p>Подсказки учитывают ваши действия за 28 дней в это время суток.</p><br>'+button('clear','Сбросить историю','Сбросить историю',''))+panel(brand+'<p>Версия '+version+' · Made by Artem Sokolov</p><br>'+button('check','Проверить обновления','Проверить обновления',''))+button('logout','Выйти',demo?'Выйти из деморежима':'Выйти из аккаунта','')
+ else html+=panel('<b>Оформление</b><div class="line">Светлая тема'+button('theme','Сменить тему',document.body.classList.contains('light')?'Выкл.':'Вкл.','')+'</div>')+panel('<b>Умное избранное</b><p>Подсказки учитывают ваши действия за 28 дней в это время суток.</p><br>'+button('clear','Сбросить историю','Сбросить историю',''))+panel(brand+'<p>Версия '+version+' · Made by Artem Sokolov</p><br>'+button('check','Проверить обновления','Проверить обновления',''))+button('logout','Выйти','Выйти из аккаунта','')
  root.innerHTML='<main>'+html+'</main><nav>'+brand+tabs.map((t,i)=>button('tab:'+i,t,icon(['home','play','chart','settings'][i])+t,page===i?'selected':'')).join('')+'</nav>'
 }
 function toast(message){
@@ -162,10 +153,7 @@ async function run({d,scene},level){
  try{
   const bright=level!==undefined
   const cap=bright?brightness(d):power(d),value=bright?level:!cap?.state?.value
-  if(demo){
-   if(scene)for(const item of data.devices){if(online(item)&&power(item))power(item).state.value=d.id==='evening'&&item.type.includes('light')}
-   else cap.state.value=value
-  }else{
+  if(!demo){
    const body=scene?{}:{devices:[{id:d.id,actions:[{type:cap.type,state:{instance:bright?'brightness':'on',value}}]}]}
    const result=JSON.parse(await rpc(scene?'scenarios/'+d.id+'/actions':'devices/actions',body)||'{}')
    if(current!==epoch)return
@@ -198,7 +186,12 @@ root.onclick=async e=>{
     loginPending=false;if(logged)refresh();break
    }
    case 'cancel':epoch++;loginPending=false;await rpc('cancel');break
-   case 'demo':epoch++;data=fixture();demo=true;break
+   case 'demo':{
+    epoch++;demo=true
+    const light=document.body.classList.contains('light')
+    startDemo(root,()=>{demo=false;document.body.classList.toggle('light',light);window.scrollTo(0,0);render()})
+    return
+   }
    case 'logout':
     epoch++;if(!demo)await rpc('logout')
     if(profile)localStorage.removeItem(profile)

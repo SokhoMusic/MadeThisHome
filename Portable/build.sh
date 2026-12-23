@@ -15,7 +15,7 @@ python3 - "$D" "$V" <<'PY'
 from pathlib import Path
 import sys,base64
 d=Path(sys.argv[1])
-html=Path('ui/index.html').read_text().replace('__VERSION__',sys.argv[2]).replace('__SCRIPT__',Path('ui/app.js').read_text()).replace('__STYLE__',Path('ui/style.css').read_text()).replace('__ICON__',base64.b64encode((d/'res/drawable/icon.png').read_bytes()).decode())
+html=Path('ui/index.html').read_text().replace('__VERSION__',sys.argv[2]).replace('__SCRIPT__',Path('ui/demo.js').read_text()+'\n'+Path('ui/app.js').read_text()).replace('__STYLE__',Path('ui/style.css').read_text()).replace('__ICON__',base64.b64encode((d/'res/drawable/icon.png').read_bytes()).decode())
 (d/'assets/app.html').write_text(html)
 PY
 cp ui/callback.html "$D/assets/"
