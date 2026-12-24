@@ -1,24 +1,30 @@
 name: Portable downloads
 on:
   workflow_dispatch:
+    inputs:
+      platform:
+        description: Packages to publish
+        type: choice
+        required: true
+        options: [windows, android, both]
 permissions:
   contents: write
 jobs:
   publish:
     if: github.ref == 'refs/heads/main'
+    concurrency: publish-release
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-        with:
-          ref: main
-          persist-credentials: false
-      - name: Attach verified packages to the current release
-        working-directory: Portable/packages
+      - run: cd Portable/packages && sha256sum --check SHA256SUMS
+      - run: python3 tools/portable_release.py "$PLATFORM"
         env:
           GH_TOKEN: ${{ github.token }}
+          PLATFORM: ${{ inputs.platform }}
+      - name: Announce only verified packages
         run: |
-          sha256sum --check SHA256SUMS
-          unzip -tq MadeThisHome.apk
-          unzip -tq MadeThisHome-Windows.zip
-          tag=$(gh release view --repo "$GITHUB_REPOSITORY" --json tagName --jq .tagName)
-          gh release upload "$tag" MadeThisHome.apk MadeThisHome-Windows.zip SHA256SUMS --repo "$GITHUB_REPOSITORY" --clobber
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add Updates/*.txt
+          git commit -m "Announce verified portable update"
+          git push origin HEAD:main

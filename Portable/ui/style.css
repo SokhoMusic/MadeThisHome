@@ -150,3 +150,9 @@ nav{bottom:calc(12px + env(safe-area-inset-bottom))}
 .sample .roomBlock{border-radius:20px}
 .sample .unit input[type=range]{cursor:pointer}
 .sample .cats{scrollbar-width:thin}
+
+.sample div.weather{padding:10px 12px;border-radius:16px;overflow-wrap:anywhere}
+.sample div.weather:not([class*=" t"]){background:#545563}
+.sample .pinned{flex-wrap:nowrap;overflow-x:auto;max-width:640px;margin:auto}
+.sample .roomHeading .all{flex:none}
+.sample .roomHeading .name{min-width:0}

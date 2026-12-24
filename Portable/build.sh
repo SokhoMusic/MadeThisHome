@@ -5,7 +5,7 @@ T=${MTH_SDK:-/tmp/mth}
 D=$(mktemp -d)
 trap 'rm -rf "$D"' EXIT
 export JAVA_HOME="$T/jdk" PATH="$T/jdk/bin:$T/build/android-15:$PATH"
-V=$(cat version.txt)
+V=$(cat build-version.txt)
 CLIENT=$(cat ../YandexClientID.txt)
 CODE=$(echo "$V"|awk -F. '{print $1*1000000+$2*1000+$3}')
 mkdir -p "$D"/{assets,res/drawable,classes,win} ../dist

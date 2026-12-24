@@ -136,9 +136,9 @@ function report(rs){
   lines.push('<section class="panel"><small>'+esc(room)+' · '+esc(name)+'</small><b>'+units[k][0]+' · '+display(k,last)+'</b><svg class="trend" viewBox="0 0 300 52" preserveAspectRatio="none"><polyline points="'+coords+'"/></svg><small>'+label(start)+' — '+label(end)+'</small>'+cost+'</section>')
  }
  const score=comfort.length?Math.round(comfort.reduce((a,b)=>a+b)/comfort.length):0
- return (comfort.length?panel('<b>Комфорт · '+score+' / 100</b><p>Ориентир по температуре 18–25 °C и влажности 35–65%.</p>'):'')+
+ return (comfort.length?panel('<small>⌂　Комфорт</small><strong>'+score+' / 100</strong><progress max="100" value="'+score+'"></progress><p>Ориентир по температуре 18–25 °C и влажности 35–65%.</p>'):'')+
   (lines.length?'<h2>История показаний</h2>'+lines.join(''):'')+
-  panel('<details><summary>История команд · '+events.length+'</summary>'+events.map(e=>'<div class="line"><small>'+new Date(e.time).toLocaleString('ru')+'</small>'+esc(e.text)+'</div>').join('')+'<p>Показания записываются раз в пять минут, пока эта вкладка открыта. На графиках до 2016 замеров.</p></details>')
+  panel('<details><summary>Отчёт за неделю</summary><p>Команд за 7 дней · '+events.filter(e=>Date.now()-e.time<604800000).length+'</p><p>Замеров · '+samples.filter(e=>Date.now()-e.time<604800000).length+'</p></details><details><summary>История команд · '+events.length+'</summary>'+events.map(e=>'<div class="line"><small>'+new Date(e.time).toLocaleString('ru')+'</small>'+esc(e.text)+'</div>').join('')+'<p>Показания записываются раз в пять минут, пока эта вкладка открыта. На графиках до 2016 замеров.</p></details>')
 }
 function roomArt(i){
  const r=rooms()[i],key=localKey('photo',r.id||'other'),src=prefsStore.getItem(key)
@@ -251,14 +251,14 @@ function roomView(r,i,cards){
  return '<section class="roomBlock" style="background:'+tintFor('r'+(r.id||'other'))+'"><div class="roomHeading">'+button('collapse:'+i,r.name,esc(r.name)+(hidden?' ›':' ﹀'),'name')+(lamps.length?button('lights:'+i,text,text,'all'):'')+picture('r'+i,'Фон комнаты')+'</div>'+(hidden?'':'<div class="pairs roomGrid '+(photo?'withPhoto':'')+'">'+photo+cards+'</div>')+'</section>'
 }
 function enabled(k){return prefsStore.getItem(localKey(k))!=='off'}
-function setting(k,label){return '<label class="line">'+label+'<input type="checkbox" data-setting="'+k+'" '+(enabled(k)?'checked':'')+'></label>'}
+function setting(k,label){return '<label class="line">'+label+'<input type="checkbox" data-pref="live" data-setting="'+k+'" '+(enabled(k)?'checked':'')+'></label>'}
 const group=(title,html)=>html?'<h2>'+esc(title)+'</h2><div class="pairs">'+html+'</div>':''
 const panel=html=>'<section class="panel">'+html+'</section>'
 const brand='<div class="brand">'+logo+'<span>Made This Home</span></div>'
 function stats(rs){
- let alerts=[],climate=[]
+ let alerts=[],climate=[],hints=[]
  for(const r of rs){
-  let values=[]
+  const values={}
   for(const d of r.items){
    const battery=props(d).find(([k])=>k==='battery_level')?.[1]
    let warn=[]
@@ -266,11 +266,19 @@ function stats(rs){
    if(battery==='low'||typeof battery==='number'&&battery>=0&&battery<=20)warn.push(battery==='low'?'Низкий заряд':'Заряд '+battery+'%')
    if(warn.length)alerts.push('<div class="line"><div>'+esc(d.name)+'<br><small>'+esc(r.name)+'</small></div><b>'+warn.join(' · ')+'</b></div>')
    if(!online(d)||!/(sensor|thermostat|smart_speaker|humidifier|air_conditioner)/.test(d.type||''))continue
-   for(const [k,v] of props(d))if(['temperature','humidity','co2_level'].includes(k))values.push('<div class="line"><small>'+units[k][0]+'</small><b>'+display(k,v)+'</b></div>')
+   for(const [k,v] of props(d))if(['temperature','humidity','co2_level'].includes(k)&&Number.isFinite(v)){
+    if(!values[k])values[k]=[];values[k].push(v)
+   }
   }
-  if(values.length)climate.push(panel('<b>'+esc(r.name)+'</b>'+values.join('')))
+  const mean=k=>values[k]?.length?values[k].reduce((a,b)=>a+b)/values[k].length:null
+  const t=mean('temperature'),h=mean('humidity'),co=mean('co2_level')
+  if(t===null&&h===null&&co===null)continue
+  if(h!==null&&h<35)hints.push(esc(r.name)+' · включите увлажнитель')
+  if(h>65||co>=1000)hints.push(esc(r.name)+' · проветрите комнату')
+  const tone=t===null?'':' t'+[18,21,25,28].filter(n=>t>=n).length
+  climate.push('<div class="weather'+tone+'">'+esc(r.name)+(t===null?'':'<strong>'+t.toFixed(1)+'°</strong>')+(h===null?'':'<div>≋　'+Math.round(h)+'%</div>')+(co===null?'':'<small>CO₂ · '+Math.round(co)+' ppm</small>')+'</div>')
  }
- return panel('<h2>Диагностика</h2>'+(alerts.join('')||'По доступным данным проблем со связью и зарядом нет.'))+(climate.length?panel('<h2>Тепловая карта</h2><div class="liveClimate">'+climate.join('')+'</div>'):'')
+ return panel('<h2>♧　Диагностика</h2>'+(alerts.join('')||'<p>По доступным данным проблем со связью и зарядом нет.</p>'))+(climate.length?panel('<h2>♨　Тепловая карта</h2><div class="pairs">'+climate.join('')+'</div><p class="fine">Синий — ниже 18°, голубой — до 21°, бирюзовый — до 25°, оранжевый — до 28°, красный — от 28°.</p>'+hints.map(h=>'<p class="fine">'+h+'</p>').join('')):'')
 }
 function render(){
  if(demo)return
@@ -306,7 +314,14 @@ function render(){
   html+=button('refresh','Обновить данные','Обновить данные','link')
  }else if(page===1)html+=sc.length?'<div class="pairs scenarios">'+sc.map(d=>card(d,true)).join('')+'</div>':panel('Сценариев пока нет')
  else if(page===2)html+=stats(rs)+report(rs)
- else html+='<h3>⇩　Версия и обновления</h3>'+panel('<div class="row"><div><b>Made This Home · версия '+version+'</b><small>Made by Artem Sokolov</small></div>'+button('check','Проверить обновления',window.HomeWeb?'Обновить страницу':'Проверить обновление','primary')+'</div>')+panel('<h2>Оформление</h2>'+button('theme','Сменить тему',document.body.classList.contains('light')?'Светлая ↕':'Тёмная ↕','link')+setting('glass','Liquid Glass')+setting('sky','Динамический фон')+setting('smart','Умное избранное')+button('clear','Сбросить историю','Сбросить историю','link'))+panel('<label>Тариф, ₽/кВт·ч <input type="number" id="tariff" min="0" step="0.01" value="'+Number(prefsStore.getItem(localKey('price'))||0)+'"></label>')+button('logout','Выйти','Выйти из аккаунта','')
+ else html+='<h3>⇩　Версия и обновления</h3>'+panel('<div class="row"><div><b>Made This Home · версия '+version+'</b><small>Made by Artem Sokolov</small></div>'+button('check','Проверить обновления',window.HomeWeb?'Обновить страницу':'Проверить обновление','primary')+'</div>')+panel('<h2>Оформление</h2>'+button('theme','Сменить тему',document.body.classList.contains('light')?'Светлая ↕':'Тёмная ↕','link')+setting('glass','Liquid Glass')+setting('dock','Плавающее избранное')+setting('sky','Динамический фон')+setting('smart','Умное избранное')+button('clear','Сбросить историю','Сбросить историю','link'))+panel('<label>Тариф, ₽/кВт·ч <input type="number" id="tariff" min="0" step="0.01" value="'+Number(prefsStore.getItem(localKey('price'))||0)+'"></label>')+button('logout','Выйти','Выйти из аккаунта','')
+ if(page===0&&!cover&&enabled('dock')){
+  const pinned=dev.filter(d=>favorites.has('d:'+d.id))
+  if(pinned.length)html+='<div class="swatchbar pinned">'+pinned.map(d=>{
+   const i=items.push({d,scene:false})-1
+   return button((power(d)&&online(d)?'go:':'detail:')+i,d.name,esc(d.name),lit(d)?'selected':'')
+  }).join('')+'</div>'
+ }
  if(cover)html+='<div class="swatchbar">'+['Сброс','Сирень','Море','Закат'].map((v,i)=>button('paint:'+i,v,v,'')).join('')+(cover[0]==='r'&&!window.Native?roomArt(+cover.slice(1))[0]:'')+button('close','Закрыть','×','')+'</div>'
  root.innerHTML='<main>'+html+'</main><nav>'+[[0,'home','Мой дом'],[1,'play','Сценарии'],[3,'settings','Настройки']].map(([i,k,t])=>button('tab:'+i,t,icon(k)+t,page===i?'current':'')).join('')+'</nav>' 
 }
@@ -349,6 +364,7 @@ async function run({d,scene},level){
   const cap=bright?brightness(d):power(d),value=bright?level:!cap?.state?.value
   if(!demo){
    const body=scene?{}:{devices:[{id:d.id,actions:[{type:cap.type,state:{instance:bright?'brightness':'on',value}}]}]}
+   if(!scene&&bright&&power(d)&&!lit(d))body.devices[0].actions.unshift({type:power(d).type,state:{instance:'on',value:true}})
    const result=JSON.parse(await rpc(scene?'scenarios/'+d.id+'/actions':'devices/actions',body)||'{}')
    if(current!==epoch)return
    if(result.status==='error'||result.devices?.some(x=>x.capabilities?.some(c=>c.state?.action_result?.status==='ERROR')))throw Error('Яндекс отклонил команду')
@@ -388,6 +404,7 @@ root.onclick=async e=>{
     return
    }
    case 'logout':
+    cover=detail='';collapsed.clear();
     epoch++;if(!demo)await rpc('logout')
     clearAccount();if(profile){prefsStore.removeItem(profile);prefsStore.removeItem(profile+'.house')}
     page=0;demo=logged=busy=false;favorites=new Set();usage={};data={};profile=house=notice='';filter='all';break
@@ -396,7 +413,7 @@ root.onclick=async e=>{
    case 'filter':filter=filter===n?'all':n;break
    case 'detail':detail=items[n].d.id;cover='';window.scrollTo(0,0);break
    case 'back':detail='';break
-   case 'cover':cover=n;break
+   case 'cover':cover=cover===n?'':n;break
    case 'close':cover='';break
    case 'paint':{
     const i=+cover.slice(1),key=cover[0]==='r'?'r'+(rooms()[i].id||'other'):'s'+items[i].d.id
@@ -456,5 +473,5 @@ root.onchange=e=>{
 document.body.classList.toggle('light',prefsStore.getItem('theme')==='light')
 render()
 rpc('start').then(v=>{if(!demo&&!loginPending){logged=v==='ok';if(logged)refresh();render()}updates()}).catch(()=>render())
-setInterval(()=>{if(!document.hidden&&!document.querySelector('input:focus,select:focus')&&page!==3)refresh()},30000)
+setInterval(()=>{if(!document.hidden&&!cover&&!document.querySelector('input:focus,select:focus')&&page!==3)refresh()},30000)
 document.addEventListener('visibilitychange',()=>{if(!document.hidden)refresh()})
