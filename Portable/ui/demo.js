@@ -1,3 +1,51 @@
+// The track is a scrolling surface. Only a horizontal drag starting on the thumb commits.
+;(()=>{
+ const selector='input[type=range]:is([data-dim],[data-level],[data-field="brightness"],#slider)'
+ function install(input){
+  if(input.closest('.brightnessGrip'))return
+  const wrap=document.createElement('span')
+  wrap.className='brightnessGrip'
+  input.before(wrap);wrap.append(input)
+  let drag=null
+  function notify(event){input.dispatchEvent(new Event(event,{bubbles:true}))}
+  function cancel(){
+   if(!drag)return
+   const {value}=drag;drag=null;delete wrap.dataset.active
+   if(input.valueAsNumber!==value){input.valueAsNumber=value;notify('input')}
+  }
+  wrap.onpointerdown=e=>{
+   if(!e.isPrimary||e.button!==0||input.disabled)return
+   const r=input.getBoundingClientRect(),width=r.width-18
+   const min=Number(input.min||0),max=Number(input.max||100),value=input.valueAsNumber
+   const dx=e.clientX-r.left-9-width*(value-min)/(max-min)
+   if(width<=0||Math.hypot(dx,e.clientY-r.top-r.height/2)>9)return
+   drag={id:e.pointerId,x:e.clientX,y:e.clientY,value,width,min,max}
+   wrap.dataset.active="1";wrap.setPointerCapture(e.pointerId)
+  }
+  wrap.onpointermove=e=>{
+   const d=drag
+   if(!d||d.id!==e.pointerId)return
+   const x=e.clientX-d.x,y=e.clientY-d.y
+   if(!d.active){
+    if(Math.hypot(x,y)<7)return
+    if(Math.abs(x)<=Math.abs(y)*1.3)return cancel()
+    d.active=true
+   }
+   input.valueAsNumber=Math.min(d.max,Math.max(d.min,d.value+x*(d.max-d.min)/d.width))
+   notify('input')
+  }
+  wrap.onpointerup=e=>{
+   if(!drag||drag.id!==e.pointerId)return
+   const changed=drag.active&&drag.value!==input.valueAsNumber
+   drag=null;delete wrap.dataset.active
+   if(changed)notify('change')
+  }
+  wrap.onpointercancel=wrap.onlostpointercapture=cancel
+ }
+ const scan=()=>document.querySelectorAll(selector).forEach(install)
+ new MutationObserver(records=>{if(records.some(r=>[...r.addedNodes].some(n=>n.nodeType===1)))scan()}).observe(document.body,{subtree:true,childList:true})
+ scan()
+})()
 // A disposable virtual home. No API or account bridge is passed into this module.
 function startDemo(root,leave) {
  paths.photo='M3 4H21V20H3ZM3 17L10 10L15 15L18 12L21 15M16 8H17';paths.tv='M2 4H22V18H2ZM8 21H16'
@@ -167,7 +215,7 @@ function startDemo(root,leave) {
   if(!edit)return
   if(k){
    edit[k]=el.type==='checkbox'?el.checked:el.type==='range'?Number(el.value):el.value
-   if(el.type==='range')el.previousElementSibling.textContent=el.value+types[edit.type][3][k][3]
+   if(el.type==='range')(el.closest(".brightnessGrip")||el).previousElementSibling.textContent=el.value+types[edit.type][3][k][3]
   }else if(el.dataset.action){
    if(el.value==='0')delete edit.actions[el.dataset.action];else edit.actions[el.dataset.action]=el.value==='1'
   }

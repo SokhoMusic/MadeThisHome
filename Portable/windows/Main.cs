@@ -139,7 +139,7 @@ class Home: Form {
                 case "download":Open(Repo+"releases/latest/download/MadeThisHome-Windows.zip");break;
                 default:
                     bool version=path=="version";
-                    if(!version&&!Regex.IsMatch(path,@"^(user/info|devices/actions|scenarios/[a-zA-Z0-9_-]+/actions)$"))throw new IOException();
+                    if(!version&&!Regex.IsMatch(path,@"^(user/info|devices/[a-zA-Z0-9_-]{1,128}|scenarios/[a-zA-Z0-9_-]+/actions)$"))throw new IOException();
                     var url=version?"https://raw.githubusercontent.com/SokhoMusic/MadeThisHome/main/Updates/windows.txt":"https://api.iot.yandex.net/v1.0/"+path;
                     bool post=path.EndsWith("/actions");
                     using(var msg=new HttpRequestMessage(post?HttpMethod.Post:HttpMethod.Get,url)){

@@ -136,7 +136,7 @@ public class Main extends Activity {
                         if(path.equals("start")){send(id,200,token.isEmpty()?"":"ok");return;}
                         if(path.equals("download")){open(REPO+"releases/latest/download/MadeThisHome.apk");send(id,200,"");return;}
                         boolean version=path.equals("version");
-                        if(!version&&!path.matches("user/info|devices/actions|scenarios/[a-zA-Z0-9_-]+/actions"))throw new IOException();
+                        if(!version&&!path.matches("user/info|devices/[a-zA-Z0-9_-]{1,128}|scenarios/[a-zA-Z0-9_-]+/actions"))throw new IOException();
                         URL url=new URL(version?"https://raw.githubusercontent.com/SokhoMusic/MadeThisHome/main/Updates/android.txt":"https://api.iot.yandex.net/v1.0/"+path);
                         HttpURLConnection c=(HttpURLConnection)url.openConnection();
                         c.setInstanceFollowRedirects(false);c.setConnectTimeout(10000);c.setReadTimeout(15000);

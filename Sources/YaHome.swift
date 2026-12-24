@@ -1723,38 +1723,6 @@ final class HomeModel: ObservableObject {
         }
     }
 
-    // MARK: яркость прокруткой над плиткой
-
-    var scrollWork: DispatchWorkItem?
-
-    /// горизонтальный свайп по трекпаду или колёсико с ⌥ над включённой лампой меняют яркость
-#if os(macOS)
-    func scrollTile(_ e: NSEvent) -> Bool {
-        guard let key = hover, let bar = key.firstIndex(of: "|") else { return false }
-        let id = String(key[key.index(after: bar)...])
-        guard let d = device(id), d.online, d.on == true, let br = d.bright else { return false }
-        let horiz = abs(e.scrollingDeltaX) > abs(e.scrollingDeltaY) * 1.2
-        let alt = e.modifierFlags.contains(.option)
-        guard horiz || alt else { return false }
-        var delta = Double(horiz ? e.scrollingDeltaX : e.scrollingDeltaY)
-        if horiz { delta = -delta }
-        delta *= e.hasPreciseScrollingDeltas ? 0.35 : 3
-        if delta == 0 { return true }
-        let k = d.id + ".brightness"
-        let cur = draft[k] ?? br.value
-        draft[k] = Swift.max(Swift.max(1, br.min), Swift.min(br.max, cur + delta))
-        scrollWork?.cancel()
-        let w = DispatchWorkItem { [weak self] in
-            guard let s = self, let v = s.draft[k] else { return }
-            s.setRange(id, "brightness", v.rounded())
-            s.draft[k] = nil
-        }
-        scrollWork = w
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.45, execute: w)
-        return true
-    }
-#endif
-
     var householdName: String {
         for h in households where h.id == hh { return h.name }
         return households.first?.name ?? "Мой дом"
@@ -1889,6 +1857,7 @@ final class HomeModel: ObservableObject {
     }
 
     func pickHousehold(_ id: String) {
+        detailID = nil; quickID = nil
         hh = id
         filter = nil
         refreshShortcuts()
@@ -1985,6 +1954,7 @@ final class HomeModel: ObservableObject {
     func api(_ method: String, _ path: String, _ body: [String: Any]?, _ done: @escaping (Int, [String: Any]?) -> Void) {
         guard let tok = token, let url = URL(string: apiBase + path) else { done(0, nil); return }
         var req = URLRequest(url: url)
+        req.cachePolicy = .reloadIgnoringLocalCacheData
         req.httpMethod = method
         req.timeoutInterval = 12
         req.setValue("Bearer " + tok, forHTTPHeaderField: "Authorization")
@@ -2016,13 +1986,51 @@ final class HomeModel: ObservableObject {
             }
             if code == 200, let j = json {
                 s.error = nil
-                s.parse(j)
-                s.verifyOn()
+                s.loading = true
+                s.completeDirectory(j,session:session)
+                return
             } else {
                 s.error = code == 0 ? "Нет связи с Яндексом" : "Ошибка Яндекса (\(code))"
             }
             s.schedule()
         }
+    }
+
+    // Fetch only references returned to this account. Never borrow another user's cache.
+    func completeDirectory(_ response:HomeDirectory.Row, session:String) {
+        var directory = HomeDirectory.normalize(response)
+        let rows = directory["devices"] as? [HomeDirectory.Row] ?? []
+        var ready = rows.filter { $0["type"] != nil || $0["name"] != nil }
+        var pendingRows = rows.filter { $0["type"] == nil && $0["name"] == nil }
+        var inFlight = 0
+        func next() {
+            guard self.token == session else { self.loading=false; return }
+            while inFlight < 3, let row = pendingRows.popLast() {
+                guard let id = row["id"] as? String, HomeDirectory.canFetch(id) else { continue }
+                inFlight += 1
+                self.api("GET","/devices/"+id,nil) { status,detail in
+                    inFlight -= 1
+                    if status == 200, var item=detail, item["status"] as? String != "error",
+                       (item["id"] as? String ?? id) == id,
+                       item["name"] != nil || item["type"] != nil || item["capabilities"] != nil || item["properties"] != nil {
+                        item["id"]=id
+                        if item["name"] == nil { item["name"]="Устройство " + String(id.suffix(4)) }
+                        for key in ["room","household_id"] {
+                            if let value = row[key] as? String, !value.isEmpty { item[key]=value }
+                        }
+                        ready.append(item)
+                    }
+                    next()
+                }
+            }
+            guard inFlight == 0 else { return }
+            directory["devices"]=ready
+            self.loading=false
+            self.parse(directory)
+            self.verifyOn()
+            self.schedule()
+        }
+        next()
     }
 
     /// как часто спрашивать состояние: пока что-то готовится — каждые 4 секунды
@@ -2127,21 +2135,16 @@ final class HomeModel: ObservableObject {
     }
 
     func parse(_ response: [String: Any]) {
-        let j = HomeDirectory.normalize(response)
+        let j = response
         let now = Date()
         pending = pending.filter { $0.value.0 > now }
         var byRoom: [String: [Dev]] = [:]
         var observed: [Dev] = []
-        var membership:[String:String] = [:]
-        for room in j["rooms"] as? [[String:Any]] ?? [] {
-            guard let roomID = room["id"] as? String else { continue }
-            for id in room["devices"] as? [String] ?? [] { membership[id] = roomID }
-        }
         var seenIDs = Set<String>()
         for r in j["devices"] as? [[String: Any]] ?? [] {
             guard let stableID = r["id"] as? String, !stableID.isEmpty, seenIDs.insert(stableID).inserted else { continue }
             var d = Dev(raw: r)
-            if d.roomID.isEmpty,let room = membership[d.id] { d.roomID = room }
+
             if d.online, let cache = climateDetails[d.id],now.timeIntervalSince(cache.0) < 300 { d.addMissing(cache.1) }
             observed.append(d)
             strip(&d)
@@ -2167,7 +2170,7 @@ final class HomeModel: ObservableObject {
             for d in rest { byHH[d.hhID, default: []].append(d) }
             for (k, v) in byHH {
                 let sorted = v.sorted { a, b in a.name == b.name ? a.id < b.id : byName(a.name, b.name) }
-                out.append(Room(hh: k, id: "none" + k, name: "Не подключено", devices: sorted))
+                out.append(Room(hh: k, id: "none" + k, name: "Без комнаты", devices: sorted))
             }
         }
         // порядок комнат — по алфавиту, как в приложении «Дом с Алисой»
@@ -2178,7 +2181,7 @@ final class HomeModel: ObservableObject {
             if let id = h["id"] as? String { hhs.append(Household(id: id, name: h["name"] as? String ?? "Дом")) }
         }
         households = hhs
-        if !hhs.contains(where: { $0.id == hh }) {
+        if !hhs.contains(where: { $0.id == hh }) || (!out.isEmpty && !out.contains(where: { $0.hh == hh || $0.hh.isEmpty }) && !allScenes.contains(where: { $0.household == hh })) {
             hh = hhs.first(where: { h in out.contains { $0.hh == h.id } })?.id ?? hhs.first?.id ?? ""
             filter = nil
         }
@@ -3864,37 +3867,47 @@ struct TileSlider: View {
     let color: Color
     let enabled: Bool
 
+    @GestureState private var gesture = Grip()
+    private struct Grip {
+        var started = false
+        var fraction: CGFloat?
+    }
     var body: some View {
-        let key = d.id + "." + r.instance
-        let cur = m.draft[key] ?? r.value
-        let f = CGFloat(Swift.max(0, Swift.min(1, (cur - r.min) / Swift.max(1, r.max - r.min))))
+        let span = Swift.max(1, r.max - r.min)
+        let initial = CGFloat(Swift.max(0, Swift.min(1, (r.value - r.min) / span)))
         GeometryReader { g in
-            let w = g.size.width
+            let width = Swift.max(1, g.size.width - 18)
+            let f = gesture.fraction ?? initial
             ZStack(alignment: .leading) {
                 Capsule().fill(Color.primary.opacity(0.09)).frame(height: 6)
-                Capsule().fill(color).frame(width: Swift.max(6, w * f), height: 6)
-                    .shadow(color: enabled ? color.opacity(0.5) : Color.clear, radius: 3)
-                Circle().fill(Color.white).frame(width: 16, height: 16)
+                Capsule().fill(color).frame(width: 9 + width * f, height: 6)
+                Circle().fill(Color.white).frame(width: 18, height: 18)
                     .shadow(color: Color.black.opacity(0.25), radius: 2, x: 0, y: 1)
-                    .overlay(Circle().stroke(Color.black.opacity(0.06), lineWidth: 0.5))
-                    .offset(x: Swift.max(0, Swift.min(w - 16, w * f - 8)))
-                    .opacity(enabled ? 1 : 0.0)
+                    .offset(x: width * f).opacity(enabled ? 1 : 0)
             }
-            .frame(width: w, height: 18)
+            .frame(width: g.size.width, height: 22)
             .contentShape(Rectangle())
-            .highPriorityGesture(DragGesture(minimumDistance: 0)
-                .onChanged { v in
+            .simultaneousGesture(DragGesture(minimumDistance: 7)
+                .updating($gesture) { v, state, _ in
                     guard enabled else { return }
-                    let p = Double(Swift.max(0, Swift.min(1, v.location.x / Swift.max(1, w))))
-                    m.draft[key] = Swift.max(1, r.min + p * (r.max - r.min))
+                    if !state.started {
+                        state.started = true
+                        let dx = v.startLocation.x - (9 + width * initial)
+                        let dy = v.startLocation.y - 11
+                        guard dx*dx + dy*dy <= 81,
+                              abs(v.translation.width) > abs(v.translation.height) * 1.3 else { return }
+                    } else if state.fraction == nil { return }
+                    state.fraction = Swift.max(0, Swift.min(1, initial + v.translation.width / width))
                 }
-                .onEnded { _ in
-                    guard enabled, let v = m.draft[key] else { return }
-                    m.setRange(d.id, r.instance, v.rounded())
-                    m.draft[key] = nil
+                .onEnded { v in
+                    guard enabled, let final = gesture.fraction,
+                          abs(v.translation.width) >= 6,
+                          abs(v.translation.width) > abs(v.translation.height) * 1.3 else { return }
+                    let level = Swift.max(1, r.min + Double(final) * span).rounded()
+                    if level != r.value.rounded() { m.setRange(d.id, r.instance, level) }
                 })
         }
-        .frame(height: 18)
+        .frame(height: 22)
         .help(enabled ? "Яркость" : "Включите, чтобы менять яркость")
     }
 }
@@ -4525,8 +4538,12 @@ struct RangeControl: View {
                 }
             } else {
                 SectionLabel(symbol: rangeSymbol(r.instance), title: rangeTitle(d, r.instance), value: String(Int(cur.rounded())) + r.unit)
+                if r.instance == "brightness" {
+                    TileSlider(d:d, r:r, m:m, color:lightColor(d), enabled:d.online)
+                } else {
                 FillSlider(key: key, lo: r.min, hi: r.max, value: r.value, symbol: rangeSymbol(r.instance), m: m,
                            commit: { v in m.setRange(d.id, r.instance, v) })
+                }
             }
         }
         .card()
@@ -6451,10 +6468,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let root = RootView(m: model, onQuit: { NSApp.terminate(nil) })
         pop.contentViewController = NSHostingController(rootView: root)
         model.onStatus = { [weak self] in self?.statusChanged() }
-        NSEvent.addLocalMonitorForEvents(matching: .scrollWheel) { [weak self] e in
-            guard let s = self, s.pop.isShown, s.model.tab == 0, s.model.detailID == nil else { return e }
-            return s.model.scrollTile(e) ? nil : e
-        }
         NotificationCenter.default.addObserver(forName: NSPopover.didCloseNotification, object: pop, queue: .main) { [weak self] _ in
             self?.watch?.invalidate()
             if DesktopTools.shared.window?.isVisible != true { self?.model.closed() }

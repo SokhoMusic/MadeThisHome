@@ -23,10 +23,11 @@ const prefsStore=(()=>{
  }
 })()
 function normalizeHomes(input){
- const homes=new Map(),rooms=new Map(),devices=new Map(),scenes=new Map()
+ const homes=new Map(),rooms=new Map(),devices=new Map(),scenes=new Map(),groups=new Map()
  const list=x=>Array.isArray(x)?x:[]
- const id=x=>typeof x==='string'?x:x?.id||''
- const home=x=>x.household_id||id(x.household)||''
+ const id=x=>typeof x==='string'?x:x?.id||x?.device_id||''
+ const home=x=>x?.household_id||id(x?.household)||''
+ const refs=(o,key)=>[...list(o[key]),...list(o[key.slice(0,-1)+'_ids'])]
  function ensure(k,name){
   if(k&&!homes.has(k))homes.set(k,{id:k,name:name||'Дом '+(homes.size+1)})
  }
@@ -34,29 +35,68 @@ function normalizeHomes(input){
   for(const entry of list(entries)){
    const key=id(entry);if(!key)continue
    const old=map.get(key)||{},item=typeof entry==='string'?{}:entry
-   const household_id=home(item)||home(old)||k
-   map.set(key,{...old,...item,id:key,household_id})
-   ensure(household_id,item.household?.name)
+   const row={...old}
+   for(const [field,value] of Object.entries(item)){
+    if(value!=null&&value!==''&&(!Array.isArray(value)||value.length||!row[field]))row[field]=value
+   }
+   if(map===rooms||map===groups){
+    row.devices=[...refs(old,'devices'),...refs(item,'devices')]
+    delete row.device_ids
+   }
+   row.id=key;row.household_id=home(item)||home(old)||k
+   map.set(key,row)
+   ensure(row.household_id,item.household?.name)
   }
  }
- for(const h of list(input.households)){
+ for(const h of [...list(input.households),...list(input.shared_households)]){
   const k=id(h);if(!k)continue
-  ensure(k,h.name);add(rooms,h.rooms,k);add(devices,h.devices,k);add(scenes,h.scenarios,k)
+  ensure(k,h.name);add(rooms,refs(h,'rooms'),k);add(devices,refs(h,'devices'),k);add(groups,refs(h,'groups'),k);add(scenes,h.scenarios,k)
  }
- add(rooms,input.rooms);add(devices,input.devices);add(scenes,input.scenarios)
+ add(rooms,refs(input,'rooms'));add(devices,refs(input,'devices'));add(devices,input.shared_devices)
+ add(groups,refs(input,'groups'));add(scenes,input.scenarios)
  for(const r of rooms.values()){
   add(devices,r.devices,home(r))
   for(const x of list(r.devices)){
-   const d=devices.get(id(x));if(d&&!d.room)d.room=r.id
+   const d=devices.get(id(x));if(d&&!id(d.room)&&!d.room_id)d.room=r.id
   }
-  if(!home(r))r.household_id=[...devices.values()].find(d=>id(d.room)===r.id&&home(d))?.household_id||''
+  r.devices=r.devices.map(id).filter(Boolean)
+  if(!r.name)r.name='Комната'
  }
- const rows=m=>[...m.values()].filter(x=>x.name||x.type)
+ for(const g of groups.values())add(devices,g.devices,home(g))
  for(const d of devices.values()){
-  d.room=id(d.room)||d.room_id||''
-  d.household_id=home(d)||home(rooms.get(d.room)||{})
+  const embedded=d.room
+  d.room=id(embedded)||id(d.room_id)
+  if(d.room&&typeof embedded==='object'&&!rooms.has(d.room)){
+   rooms.set(d.room,{id:d.room,name:embedded.name||'Комната',household_id:home(embedded)})
+   ensure(home(embedded))
+  }
+  const r=rooms.get(d.room)
+  if(r&&!home(r)&&home(d))r.household_id=home(d)
  }
- return {...input,rooms:[...rooms.values()],devices:rows(devices),scenarios:rows(scenes),households:[...homes.values()]}
+ for(const d of devices.values()){
+  const h=home(rooms.get(d.room))
+  d.household_id=home(d)||h
+  if(h&&h!==d.household_id)d.room=''
+ }
+ return {...input,rooms:[...rooms.values()],devices:[...devices.values()],scenarios:[...scenes.values()].filter(x=>x.name),households:[...homes.values()]}
+}
+async function completeDirectory(next,current){
+ const directory=normalizeHomes(next)
+ const queue=directory.devices.filter(d=>!d.name&&!d.type&&d.id!=='actions'&&/^[a-zA-Z0-9_-]{1,128}$/.test(d.id))
+ async function worker(){
+  while(queue.length&&epoch===current){
+   const d=queue.shift()
+   try{
+    const info=JSON.parse(await rpc('devices/'+d.id))
+    if(info.status==='error'||info.id&&info.id!==d.id||!(info.name||info.type||info.properties||info.capabilities))continue
+    Object.assign(d,info,{id:d.id,name:info.name||'Устройство '+d.id.slice(-4),room:d.room||info.room?.id||info.room||'',household_id:d.household_id||info.household_id||''})
+   }catch{ /* Unavailable references do not hide the rest of the home. */ }
+  }
+ }
+ await Promise.all(Array.from({length:Math.min(3,queue.length)},worker))
+ directory.devices=directory.devices.filter(d=>d.name||d.type)
+ for(const d of directory.devices)if(!d.name)d.name='Устройство '+d.id.slice(-4)
+ return directory
 }
 function extraControls(d,idx){
  if(!online(d))return ''
@@ -201,8 +241,7 @@ function rooms(){
  for(const d of data.devices||[]){
   if(!d.id||seen.has(d.id)||house&&d.household_id&&d.household_id!==house)continue
   seen.add(d.id)
-  const r=out.find(r=>r.id===d.room||r.devices?.includes(d.id))
-  if(!r&&house&&(data.rooms||[]).some(x=>x.id===d.room||x.devices?.includes(d.id)))continue
+  const r=out.find(r=>r.id===d.room)
   ;(r||other).items.push(d)
  }
  return [...out,other].filter(r=>r.items.length)
@@ -298,7 +337,7 @@ function render(){
  const home=houses.find(h=>h.id===house)
  let html='<header><b>'+esc(home?.name||'Мой дом')+'</b>'+button('tab:2','Статистика',icon('chart'),page===2?'selected':'')+button('tab:3','Настройки',icon('settings'),page===3?'selected':'')+'</header>'+update
  if(notice)html+=panel(esc(notice))
- if(houses.length>1&&page!==3)html+='<select aria-label="Дом" id="house">'+houses.map(h=>'<option value="'+esc(h.id)+'" '+(house===h.id?'selected':'')+'>'+esc(h.name)+'</option>').join('')+'</select>'
+ if(houses.length>1&&page!==3)html+='<select aria-label="Дом" id="house">'+houses.map(h=>'<option value="'+esc(h.id)+'" '+(house===h.id?'selected':'')+'>'+esc(h.name)+' · '+data.devices.filter(d=>d.household_id===h.id).length+'</option>').join('')+'</select>'
  if(page===0){
   html+='<div class="cats">'+categories.map(([label,sym],i)=>{
    const list=dev.filter(d=>matches(d,i))
@@ -336,8 +375,10 @@ async function refresh(){
  try{
   const next=JSON.parse(await rpc('user/info'))
   if(epoch!==current)return
-  if(!Array.isArray(next.devices)&&!Array.isArray(next.households))throw Error('Яндекс не передал данные дома')
-  data=normalizeHomes(next);notice=''
+  if(!['devices','rooms','households','shared_households','shared_devices','groups'].some(k=>Array.isArray(next[k])))throw Error('Яндекс не передал данные дома')
+  const directory=await completeDirectory(next,current)
+  if(epoch!==current)return
+  data=directory;notice=''
   if(!profile){
    profile='home.'+(data.uid||data.households?.[0]?.id||'local')
    let prefs=JSON.parse(prefsStore.getItem(profile)||'{}')
@@ -345,7 +386,7 @@ async function refresh(){
   }
   if(!data.households.some(h=>h.id===house)){
    const saved=prefsStore.getItem(profile+'.house')
-   house=(data.households.find(h=>h.id===saved)||data.households.find(h=>data.devices.some(d=>d.household_id===h.id))||data.households[0])?.id||''
+   house=(data.households.find(h=>h.id===saved&&data.devices.some(d=>d.household_id===h.id))||data.households.find(h=>data.devices.some(d=>d.household_id===h.id))||data.households.find(h=>h.id===saved)||data.households[0])?.id||''
    filter='all'
   }
   recordReadings()
@@ -473,5 +514,5 @@ root.onchange=e=>{
 document.body.classList.toggle('light',prefsStore.getItem('theme')==='light')
 render()
 rpc('start').then(v=>{if(!demo&&!loginPending){logged=v==='ok';if(logged)refresh();render()}updates()}).catch(()=>render())
-setInterval(()=>{if(!document.hidden&&!cover&&!document.querySelector('input:focus,select:focus')&&page!==3)refresh()},30000)
+setInterval(()=>{if(!document.hidden&&!document.querySelector('.brightnessGrip[data-active]')&&!cover&&!document.querySelector('input:focus,select:focus')&&page!==3)refresh()},30000)
 document.addEventListener('visibilitychange',()=>{if(!document.hidden)refresh()})
