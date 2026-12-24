@@ -1300,9 +1300,9 @@ final class HomeModel: ObservableObject {
     var isOpen = false
 
     // проверка обновлений
-    @Published var latestTag: String? = ud.string(forKey: "latestTag") { didSet { ud.set(latestTag, forKey: "latestTag") } }
+    @Published var latestTag: String? = ud.string(forKey: "platform.latestTag") { didSet { ud.set(latestTag, forKey: "platform.latestTag") } }
     @Published var latestURL: String? = ud.string(forKey: "latestURL") { didSet { ud.set(latestURL, forKey: "latestURL") } }
-    @Published var latestNotes: [String] = (ud.array(forKey: "latestNotes") as? [String]) ?? [] { didSet { ud.set(latestNotes, forKey: "latestNotes") } }
+    @Published var latestNotes: [String] = (ud.array(forKey: "platform.latestNotes") as? [String]) ?? [] { didSet { ud.set(latestNotes, forKey: "platform.latestNotes") } }
     @Published var dismissedTag: String = ud.string(forKey: "dismissedTag") ?? "" { didSet { ud.set(dismissedTag, forKey: "dismissedTag"); notifyStatus() } }
 
     /// баннер «что нового» показываем, пока версию не скрыли
@@ -1379,7 +1379,7 @@ final class HomeModel: ObservableObject {
         var req = URLRequest(url: url)
         req.cachePolicy = .reloadIgnoringLocalCacheData
         req.timeoutInterval = 15
-        req.setValue("application/vnd.github+json", forHTTPHeaderField: "Accept")
+        req.setValue("application/json", forHTTPHeaderField: "Accept")
         req.setValue("MadeThisHome/" + appVersion, forHTTPHeaderField: "User-Agent")
         URLSession.shared.dataTask(with: req) { [weak self] data, resp, _ in
             let code = (resp as? HTTPURLResponse)?.statusCode ?? 0
@@ -1388,7 +1388,9 @@ final class HomeModel: ObservableObject {
             DispatchQueue.main.async {
                 guard let s = self else { return }
                 s.checkingUpdate = false
-                if code == 200, let j = json, let tag = j["tag_name"] as? String {
+                if code == 200, let j = json, j["platform"] as? String == Releases.channel,
+                   let tag = j["tag_name"] as? String,
+                   tag.range(of: #"^v[0-9]+\.[0-9]+\.[0-9]+$"#, options: .regularExpression) != nil {
                     s.latestTag = tag
                     s.latestURL = Releases.page?.absoluteString
                     s.latestNotes = HomeModel.parseNotes((j["body"] as? String) ?? "")

@@ -8,7 +8,7 @@ struct DevicePulse:ViewModifier {
     @Environment(\.accessibilityReduceMotion) var reduced
     func body(content:Content) -> some View {
         content.phaseAnimator(active && !reduced ? [false,true] : [false]) { view,phase in
-            view.scaleEffect(phase && active && !reduced ? 1.07 : 1)
+            view.opacity(phase && active && !reduced ? 0.9 : 1)
         } animation: { _ in .easeInOut(duration:1.25) }
     }
 }

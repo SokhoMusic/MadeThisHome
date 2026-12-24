@@ -58,6 +58,114 @@ function normalizeHomes(input){
  }
  return {...input,rooms:[...rooms.values()],devices:rows(devices),scenarios:rows(scenes),households:[...homes.values()]}
 }
+function extraControls(d,idx){
+ if(!online(d))return ''
+ return (d.capabilities||[]).map((cap,index)=>{
+  const inst=cap.state?.instance||cap.parameters?.instance
+  const label={volume:'Громкость',temperature:'Температура',mute:'Без звука',pause:'Пауза',backlight:'Подсветка',ionization:'Ионизация'}[inst]
+  if(cap.type==='devices.capabilities.color_setting'&&cap.parameters?.color_model==='rgb'){
+   const rgb=cap.state?.instance==='rgb'?Math.max(0,Math.min(16777215,Number(cap.state.value))):16777215
+   return '<label class="line">Цвет<input type="color" value="#'+rgb.toString(16).padStart(6,'0')+'" data-color="'+idx+'"></label>'
+  }
+  if(!label||cap.parameters?.random_access===false)return ''
+  const range=cap.parameters?.range
+  if(cap.type==='devices.capabilities.range'&&range&&['volume','temperature'].includes(inst)){
+   return '<label class="control">'+label+' <output>'+Number(cap.state?.value??range.min)+'</output><input type="range" min="'+Number(range.min)+'" max="'+Number(range.max)+'" step="'+Number(range.precision||1)+'" value="'+Number(cap.state?.value??range.min)+'" data-extra="'+idx+':'+index+'"></label>'
+  }
+  if(cap.type==='devices.capabilities.toggle'&&typeof cap.state?.value==='boolean')return button('toggle:'+idx+':'+index,label,label+' · '+(cap.state.value?'Вкл.':'Выкл.'),'')
+  return ''
+ }).join('')
+}
+async function controlBatch(entries){
+ if(busy||demo||!logged||!entries.length)return
+ const reqEpoch=epoch;busy=true
+ try{
+  const devices=entries.map(([d,c,value])=>({id:d.id,actions:[{type:c.type,state:{instance:c.state?.instance||c.parameters?.instance||'on',value}}]}))
+  const result=JSON.parse(await rpc('devices/actions',{devices}))
+  if(epoch!==reqEpoch)return
+  if(result.status==='error'||result.devices?.some(x=>x.capabilities?.some(c=>c.state?.action_result?.status==='ERROR')))throw Error('Не все команды выполнены')
+  for(const [d,c,value] of entries)c.state={...c.state,value}
+  logAction(entries.map(([d,c,val])=>d.name+" · "+(typeof val==="boolean"?(val?"Вкл.":"Выкл."):val)).join(", "))
+  if(entries.length===1)record(entries[0][0].id)
+ }catch(e){toast(e.message)}
+ finally{if(epoch===reqEpoch){busy=false;render();setTimeout(()=>{if(epoch===reqEpoch)refresh()},2000)}}
+}
+
+// Sensor history and room photos never leave the browser.
+const localKey=(kind,key='')=>profile+'.'+kind+'.'+house+'.'+key
+function readLocal(key,fallback){
+ try{return JSON.parse(prefsStore.getItem(key))??fallback}catch{return fallback}
+}
+function recordReadings(){
+ if(!profile||demo)return
+ const now=Date.now(),key=localKey('readings'),samples=readLocal(key,[])
+ if(now-(samples[0]?.time||0)<300000)return
+ const values={}
+ for(const r of rooms())for(const d of r.items.filter(online)){
+  for(const [k,v] of props(d))if(['temperature','humidity','co2_level','electricity_meter'].includes(k)&&typeof v==='number')values[d.id+':'+k]=v
+ }
+ if(Object.keys(values).length)prefsStore.setItem(key,JSON.stringify([{time:now,values},...samples].slice(0,2016)))
+}
+function logAction(text){
+ if(!profile||demo)return
+ const key=localKey('activity')
+ prefsStore.setItem(key,JSON.stringify([{time:Date.now(),text},...readLocal(key,[])].slice(0,150)))
+}
+function report(rs){
+ const samples=readLocal(localKey('readings'),[]),events=readLocal(localKey('activity'),[])
+ const names=new Map()
+ for(const room of rs)for(const d of room.items)for(const [k] of props(d))names.set(d.id+':'+k,[room.name,d.name,k])
+ const lines=[],comfort=[]
+ for(const [key,[room,name,k]] of names){
+  const series=samples.filter(x=>Number.isFinite(x.values[key])).reverse()
+  if(!series.length)continue
+  const values=series.map(x=>x.values[key]),last=values[values.length-1]
+  if(k==='temperature'||k==='humidity'){
+   const [min,max]=k==='temperature'?[18,25]:[35,65]
+   comfort.push(Math.max(0,100-Math.max(0,min-last,last-max)*5))
+  }
+  if(series.length<2)continue
+  const min=Math.min(...values),max=Math.max(...values),start=series[0].time,end=series[series.length-1].time
+  const coords=series.map(x=>((x.time-start)*300/Math.max(1,end-start)).toFixed(2)+','+(max===min?26:48-44*(x.values[key]-min)/(max-min)).toFixed(2)).join(' ')
+  const label=t=>new Date(t).toLocaleString('ru',{day:'numeric',month:'short',hour:'2-digit',minute:'2-digit'})
+  let cost=''
+  if(k==='electricity_meter'&&last>=values[0]){
+   const delta=last-values[0],price=Number(prefsStore.getItem(localKey('price')))
+   cost='<p>Расход '+delta.toFixed(2)+' кВт·ч'+(price?' · '+(price*delta).toFixed(2)+' ₽':'')+'</p>'
+  }
+  lines.push('<section class="panel"><small>'+esc(room)+' · '+esc(name)+'</small><b>'+units[k][0]+' · '+display(k,last)+'</b><svg class="trend" viewBox="0 0 300 52" preserveAspectRatio="none"><polyline points="'+coords+'"/></svg><small>'+label(start)+' — '+label(end)+'</small>'+cost+'</section>')
+ }
+ const score=comfort.length?Math.round(comfort.reduce((a,b)=>a+b)/comfort.length):0
+ return (comfort.length?panel('<b>Комфорт · '+score+' / 100</b><p>Ориентир по температуре 18–25 °C и влажности 35–65%.</p>'):'')+
+  (lines.length?'<h2>История показаний</h2>'+lines.join(''):'')+
+  panel('<details><summary>История команд · '+events.length+'</summary>'+events.map(e=>'<div class="line"><small>'+new Date(e.time).toLocaleString('ru')+'</small>'+esc(e.text)+'</div>').join('')+'<p>Показания записываются раз в пять минут, пока эта вкладка открыта. На графиках до 2016 замеров.</p></details>')
+}
+function roomArt(i){
+ const r=rooms()[i],key=localKey('photo',r.id||'other'),src=prefsStore.getItem(key)
+ const photo=src&&/^data:image\/jpeg;base64,[a-zA-Z0-9+/=]+$/.test(src)
+ const blur=Math.min(20,Math.max(0,Number(prefsStore.getItem(key+'.blur'))||0))
+ return ['<details class="artTools"><summary>Фон комнаты</summary><input type="file" accept="image/*" data-room="'+i+'">'+(photo?'<label>Размытие<input type="range" min="0" max="20" value="'+blur+'" data-blur="'+i+'"></label>'+button('unphoto:'+i,'Убрать фото','Убрать фото',''):'')+'</details>',photo?'<img class="backdrop" alt="" src="'+src+'" style="filter:blur('+blur+'px)">':'']
+}
+function photoKey(i){return localKey('photo',rooms()[i].id||'other')}
+function setPhoto(i,file){
+ if(!file?.type.startsWith('image/')||file.size>15000000)return toast('Выберите изображение до 15 МБ')
+ const key=photoKey(i),when=epoch,im=new Image(),url=URL.createObjectURL(file)
+ im.onload=()=>{
+  URL.revokeObjectURL(url)
+  if(when!==epoch)return
+  const scale=Math.min(1,920/Math.max(im.width,im.height)),canvas=document.createElement('canvas')
+  canvas.width=im.width*scale;canvas.height=im.height*scale
+  canvas.getContext('2d').drawImage(im,0,0,canvas.width,canvas.height)
+  prefsStore.setItem(key,canvas.toDataURL('image/jpeg',.78));render()
+ }
+ im.onerror=()=>{URL.revokeObjectURL(url);toast('Не удалось открыть фото')}
+ im.src=url
+}
+function clearAccount(){
+ if(!profile)return
+ try{for(const k of Object.keys(localStorage))if(k.startsWith(profile+'.'))prefsStore.removeItem(k)}catch{}
+}
+
 let seq=0
 const waiting=new Map()
 function receive(id,status,text){
@@ -111,18 +219,40 @@ function record(id){
 }
 let items=[]
 const button=(action,label,content,css='icon')=>'<button class="'+css+'" data-act="'+action+'" aria-label="'+esc(label)+'">'+content+'</button>'
-function card(d,scene=false){
- const idx=items.push({d,scene})-1
- const fav=favorites.has((scene?'s:':'d:')+d.id),on=online(d)&&power(d)?.state?.value===true
- const type=d.type||'',p=power(d),b=brightness(d),level=Number(b?.state?.value??0)
- const kind=scene?'play':type.includes('light')?'bulb':type.includes('socket')?'plug':type.includes('speaker')?'speaker':type.includes('sensor')?'sensor':'power'
- let control=scene||online(d)&&p?button('go:'+idx,(scene?'Запустить ':on?'Выключить ':'Включить ')+d.name,icon(kind)):icon(kind)
- const state=scene?'Сценарий':!online(d)?'Нет связи':p?on?'Включено':'Выключено':''
- const readings=props(d).map(([k,v])=>'<small>'+units[k][0]+' · '+display(k,v)+'</small>').join('')
- const slider=b&&online(d)&&(!p||on)&&b.parameters?.random_access!==false?'<input aria-label="Яркость" type="range" data-level="'+idx+'" min="'+Number(b.parameters?.range?.min??1)+'" max="'+Number(b.parameters?.range?.max??100)+'" value="'+level+'"><small>Яркость · '+level+'%</small>':''
- return '<div class="card '+(on?'active':'')+'"><div class="row">'+control+button('fav:'+idx,fav?'Убрать из избранного':'В избранное',icon('star'),'star '+(fav?'favorite':''))+'</div><b>'+esc(d.name)+'</b><small>'+state+'</small>'+slider+readings+(!state&&!readings&&!slider?'<small>Нет доступных команд</small>':'')+'</div>'
+Object.assign(paths,{photo:'M3 4H21V20H3ZM3 17L10 10L15 15L18 12L21 15M16 8H17',tv:'M2 4H22V18H2ZM8 21H16'})
+let detail='',cover='',collapsed=new Set()
+const categories=[['Свет','bulb',/light/],['Климат','sensor',/humid|condition|thermostat|heater|kettle|purifier/],['ТВ и колонки','tv',/speaker|media|television/],['Датчики','sensor',/sensor/],['Розетки','plug',/socket|switch/],['Уборка','refresh',/vacuum/]]
+const matches=(d,i)=>categories[i][2].test(d.type)
+const lit=d=>online(d)&&power(d)?.state?.value===true
+function art(d){
+ const t=d.type||'',n=d.name||''
+ if(/light/.test(t))return /лент/i.test(n)?'strip':/лампа|ночник|торшер/i.test(n)?'table':'lamp'
+ if(/speaker/.test(t))return /мини|лайт|mini|lite/i.test(n)?'mini':'speaker'
+ return /humid/.test(t)?'humid':/motion/.test(t)?'motion':/sensor|thermostat/.test(t)?'air':/socket/.test(t)?'plug':/vacuum/.test(t)?'vacuum':/kettle/.test(t)?'kettle':'custom'
 }
-const group=(title,html)=>html?'<h2>'+esc(title)+'</h2><div class="grid">'+html+'</div>':''
+const swatches=['','linear-gradient(135deg,#694c97,#313148)','linear-gradient(135deg,#176878,#263750)','linear-gradient(135deg,#a05447,#47304d)']
+const tintFor=k=>swatches[Number(prefsStore.getItem(localKey('art',k)))]||''
+const picture=(key,title)=>button('cover:'+key,title,icon('photo'),'cover')
+function card(d,scene=false){
+ const i=items.push({d,scene})-1,name=esc(d.name)
+ if(scene)return '<div class="sceneBox" style="background:'+tintFor('s'+d.id)+'">'+picture('s'+i,'Обложка сценария')+button('go:'+i,'Запустить '+d.name,icon('play'),'play')+button('go:'+i,d.name,name,'sceneName')+button('fav:'+i,'Избранное',icon('star'),'star '+(favorites.has('s:'+d.id)?'favorite':''))+'</div>'
+ const p=power(d),b=brightness(d),on=lit(d),kind=art(d)
+ const readings=props(d).map(([k,v])=>display(k,v)).join('  ·  ')
+ const state=!online(d)?'Нет связи':p?(on?'Включено':'Выключено'):readings||(/speaker/.test(d.type)?'Умная колонка':'Подробнее')
+ const powerButton=p&&online(d)?button('go:'+i,'Питание '+d.name,icon('power'),'unitPower'):''
+ const slider=b&&online(d)&&b.parameters?.random_access!==false?'<input aria-label="Яркость '+name+'" type="range" data-level="'+i+'" min="'+(p?0:Number(b.parameters?.range?.min??1))+'" max="'+Number(b.parameters?.range?.max??100)+'" value="'+(on||!p?Number(b.state?.value||0):0)+'">':''
+ return '<div class="unit '+(on?'lit':'')+'" style="--shine:#ffcc80">'+button('detail:'+i,d.name,'<span class="art '+kind+'">'+(kind==='custom'?icon('power'):'')+'</span><b>'+name+'</b><small>'+state+'</small>','openUnit')+powerButton+slider+'</div>'
+}
+function roomView(r,i,cards){
+ if(!cards)return ''
+ const lamps=r.items.filter(d=>d.type?.includes('light')&&online(d)&&power(d))
+ const text=lamps.some(lit)?'Выключить всё':'Включить всё'
+ const hidden=collapsed.has(i),photo=roomArt(i)[1]
+ return '<section class="roomBlock" style="background:'+tintFor('r'+(r.id||'other'))+'"><div class="roomHeading">'+button('collapse:'+i,r.name,esc(r.name)+(hidden?' ›':' ﹀'),'name')+(lamps.length?button('lights:'+i,text,text,'all'):'')+picture('r'+i,'Фон комнаты')+'</div>'+(hidden?'':'<div class="pairs roomGrid '+(photo?'withPhoto':'')+'">'+photo+cards+'</div>')+'</section>'
+}
+function enabled(k){return prefsStore.getItem(localKey(k))!=='off'}
+function setting(k,label){return '<label class="line">'+label+'<input type="checkbox" data-setting="'+k+'" '+(enabled(k)?'checked':'')+'></label>'}
+const group=(title,html)=>html?'<h2>'+esc(title)+'</h2><div class="pairs">'+html+'</div>':''
 const panel=html=>'<section class="panel">'+html+'</section>'
 const brand='<div class="brand">'+logo+'<span>Made This Home</span></div>'
 function stats(rs){
@@ -140,34 +270,45 @@ function stats(rs){
   }
   if(values.length)climate.push(panel('<b>'+esc(r.name)+'</b>'+values.join('')))
  }
- return (climate.length?'<h2>Климат по комнатам</h2>'+climate.join(''):'')+'<h2>Диагностика</h2>'+panel(alerts.join('')||'По доступным данным проблем нет')
+ return panel('<h2>Диагностика</h2>'+(alerts.join('')||'По доступным данным проблем со связью и зарядом нет.'))+(climate.length?panel('<h2>Тепловая карта</h2><div class="liveClimate">'+climate.join('')+'</div>'):'')
 }
 function render(){
  if(demo)return
  items=[]
  const update=latest?'<div class="note">Доступна версия '+esc(latest)+button('update','Обновить','Скачать','')+'</div>':''
+ root.className=logged?'sample'+(enabled('glass')?' glassy':'')+(enabled('sky')?' cloudy':''):''
  if(!logged){
   root.innerHTML='<div class="login">'+logo+'<h1>Made This Home</h1><p>Свет, климат и сценарии вашего дома в одном месте.</p>'+button(loginPending?'cancel':'login','Яндекс ID',loginPending?'Отменить вход':'<span class="ya">Я</span> Войти через Яндекс ID','primary')+(!loginPending?button('demo','Деморежим','Попробовать без входа',''):'')+'<small>Версия '+version+'</small>'+update+'</div>';return
  }
  const rs=rooms(),dev=rs.flatMap(r=>r.items),sc=scenes(),houses=data.households||[]
- let html='<header class="row">'+brand+button('refresh','Обновить данные',icon('refresh'))+'</header>'+update
-
+ const selected=dev.find(d=>d.id===detail)
+ if(selected){
+  const i=items.push({d:selected,scene:false})-1
+  root.innerHTML='<main class="demoEdit">'+button('back','Назад','‹ Мой дом','link')+'<h2>'+esc(selected.name)+'</h2>'+panel((power(selected)&&online(selected)?button('go:0','Питание',lit(selected)?'Выключить':'Включить','primary'):'')+button('fav:0','Избранное',favorites.has('d:'+detail)?'★ В избранном':'☆ В избранное','')+extraControls(selected,i)+props(selected).map(([k,v])=>'<div class="line">'+units[k][0]+'<b>'+display(k,v)+'</b></div>').join(''))+'</main>'
+  return
+ }
+ const home=houses.find(h=>h.id===house)
+ let html='<header><b>'+esc(home?.name||'Мой дом')+'</b>'+button('tab:2','Статистика',icon('chart'),page===2?'selected':'')+button('tab:3','Настройки',icon('settings'),page===3?'selected':'')+'</header>'+update
  if(notice)html+=panel(esc(notice))
- html+='<div class="hero"><h1>'+tabs[page]+'</h1>'+(page===0?'<p>Устройств · '+dev.length+'　 Включено · '+dev.filter(d=>online(d)&&power(d)?.state?.value).length+'</p>':'')+'</div>'
- if(houses.length&&page!==3)html+='<select aria-label="Дом" id="house">'+houses.map(h=>'<option value="'+esc(h.id)+'" '+(house===h.id?'selected':'')+'>'+esc(h.name)+'</option>').join('')+'</select>'
+ if(houses.length>1&&page!==3)html+='<select aria-label="Дом" id="house">'+houses.map(h=>'<option value="'+esc(h.id)+'" '+(house===h.id?'selected':'')+'>'+esc(h.name)+'</option>').join('')+'</select>'
  if(page===0){
-  html+='<div class="switches">'+['Все','Свет','Включены','Без связи'].map((l,i)=>button('filter:'+i,l,l,filter===['all','light','on','off'][i]?'selected':'')).join('')+'</div>'
+  html+='<div class="cats">'+categories.map(([label,sym],i)=>{
+   const list=dev.filter(d=>matches(d,i))
+   return list.length?button('filter:'+i,label,icon(sym)+'<span>'+label+'<small>'+list.length+(i===2?' устр.':' · '+list.filter(lit).length+' вкл.')+'</small></span>',filter===String(i)?'selected':''):''
+  }).join('')+['Включены','Без связи'].map((l,i)=>button('filter:'+(i+6),l,l,filter===String(i+6)?'selected':'')).join('')+'</div>'
   if(filter==='all'){
    const count=d=>(usage[period()+':'+d.id]||[]).filter(t=>Date.now()-t<2419200000).length
    html+=group('Избранное',dev.filter(d=>favorites.has('d:'+d.id)).map(d=>card(d)).join('')+sc.filter(s=>favorites.has('s:'+s.id)).map(s=>card(s,true)).join(''))
-   html+=group('Умное избранное',dev.filter(d=>online(d)&&!favorites.has('d:'+d.id)&&count(d)>=2).sort((a,b)=>count(b)-count(a)).slice(0,4).map(d=>card(d)).join(''))
+   if(enabled('smart'))html+=group('Умное избранное',dev.filter(d=>online(d)&&!favorites.has('d:'+d.id)&&count(d)>=2).sort((a,b)=>count(b)-count(a)).slice(0,4).map(d=>card(d)).join(''))
   }
-  const groups=rs.map(r=>group(r.name,r.items.filter(d=>filter==='all'||filter==='light'&&d.type?.includes('light')||filter==='on'&&online(d)&&power(d)?.state?.value||filter==='off'&&!online(d)).map(d=>card(d)).join(''))).join('')
+  const groups=rs.map((r,i)=>roomView(r,i,r.items.filter(d=>filter==='all'||(filter==='6'?lit(d):filter==='7'?!online(d):matches(d,+filter))).map(d=>card(d)).join(''))).join('')
   html+=groups||panel(busy?'Загружаем дом…':'Нет подходящих устройств')
- }else if(page===1)html+=group('Мои сценарии',sc.map(d=>card(d,true)).join(''))||panel('Сценариев пока нет')
- else if(page===2)html+=stats(rs)
- else html+=panel('<b>Оформление</b><div class="line">Светлая тема'+button('theme','Сменить тему',document.body.classList.contains('light')?'Выкл.':'Вкл.','')+'</div>')+panel('<b>Умное избранное</b><p>Подсказки учитывают ваши действия за 28 дней в это время суток.</p><br>'+button('clear','Сбросить историю','Сбросить историю',''))+panel(brand+'<p>Версия '+version+' · Made by Artem Sokolov</p><br>'+button('check','Проверить обновления','Проверить обновления',''))+button('logout','Выйти','Выйти из аккаунта','')
- root.innerHTML='<main>'+html+'</main><nav>'+brand+tabs.map((t,i)=>button('tab:'+i,t,icon(['home','play','chart','settings'][i])+t,page===i?'selected':'')).join('')+'</nav>'
+  html+=button('refresh','Обновить данные','Обновить данные','link')
+ }else if(page===1)html+=sc.length?'<div class="pairs scenarios">'+sc.map(d=>card(d,true)).join('')+'</div>':panel('Сценариев пока нет')
+ else if(page===2)html+=stats(rs)+report(rs)
+ else html+='<h3>⇩　Версия и обновления</h3>'+panel('<div class="row"><div><b>Made This Home · версия '+version+'</b><small>Made by Artem Sokolov</small></div>'+button('check','Проверить обновления',window.HomeWeb?'Обновить страницу':'Проверить обновление','primary')+'</div>')+panel('<h2>Оформление</h2>'+button('theme','Сменить тему',document.body.classList.contains('light')?'Светлая ↕':'Тёмная ↕','link')+setting('glass','Liquid Glass')+setting('sky','Динамический фон')+setting('smart','Умное избранное')+button('clear','Сбросить историю','Сбросить историю','link'))+panel('<label>Тариф, ₽/кВт·ч <input type="number" id="tariff" min="0" step="0.01" value="'+Number(prefsStore.getItem(localKey('price'))||0)+'"></label>')+button('logout','Выйти','Выйти из аккаунта','')
+ if(cover)html+='<div class="swatchbar">'+['Сброс','Сирень','Море','Закат'].map((v,i)=>button('paint:'+i,v,v,'')).join('')+(cover[0]==='r'&&!window.Native?roomArt(+cover.slice(1))[0]:'')+button('close','Закрыть','×','')+'</div>'
+ root.innerHTML='<main>'+html+'</main><nav>'+[[0,'home','Мой дом'],[1,'play','Сценарии'],[3,'settings','Настройки']].map(([i,k,t])=>button('tab:'+i,t,icon(k)+t,page===i?'current':'')).join('')+'</nav>' 
 }
 function toast(message){
  const el=document.querySelector('#toast')
@@ -192,7 +333,11 @@ async function refresh(){
    house=(data.households.find(h=>h.id===saved)||data.households.find(h=>data.devices.some(d=>d.household_id===h.id))||data.households[0])?.id||''
    filter='all'
   }
- }catch(e){if(epoch===current)notice=e.message}
+  recordReadings()
+ }catch(e){if(epoch===current){
+   notice=e.message
+   if(notice.includes('войти через')){logged=false;data={};house='';profile='';favorites.clear();usage={};toast(notice)}
+  }}
  finally{if(epoch===current){busy=false;render()}}
 }
 async function run({d,scene},level){
@@ -207,9 +352,10 @@ async function run({d,scene},level){
    const result=JSON.parse(await rpc(scene?'scenarios/'+d.id+'/actions':'devices/actions',body)||'{}')
    if(current!==epoch)return
    if(result.status==='error'||result.devices?.some(x=>x.capabilities?.some(c=>c.state?.action_result?.status==='ERROR')))throw Error('Яндекс отклонил команду')
-   if(!scene)cap.state.value=value
+   if(!scene){cap.state={...cap.state,value};if(bright&&power(d))power(d).state={...power(d).state,value:true}}
    setTimeout(()=>{if(epoch===current)refresh()},1700)
   }
+  logAction(d.name+' · '+(scene?'Сценарий':bright?level+'%':value?'Вкл.':'Выкл.'))
   if(!scene)record(d.id);else toast('Сценарий запущен')
  }catch(e){if(current===epoch)toast(e.message)}
  finally{if(current===epoch){busy=false;render()}}
@@ -224,7 +370,7 @@ async function updates(manual=false){
 }
 root.onclick=async e=>{
  const el=e.target.closest('[data-act]');if(!el)return
- const [act,n]=el.dataset.act.split(':')
+ const [act,n,extra]=el.dataset.act.split(':')
  try{
   switch(act){
    case 'login':{
@@ -243,29 +389,69 @@ root.onclick=async e=>{
    }
    case 'logout':
     epoch++;if(!demo)await rpc('logout')
-    if(profile){prefsStore.removeItem(profile);prefsStore.removeItem(profile+'.house')}
+    clearAccount();if(profile){prefsStore.removeItem(profile);prefsStore.removeItem(profile+'.house')}
     page=0;demo=logged=busy=false;favorites=new Set();usage={};data={};profile=house=notice='';filter='all';break
    case 'refresh':if(demo)toast('Демонстрационные данные');else refresh();return
-   case 'tab':page=Number(n);window.scrollTo(0,0);break
-   case 'filter':filter=['all','light','on','off'][n];break
+   case 'tab':cover='';page=Number(n);window.scrollTo(0,0);break
+   case 'filter':filter=filter===n?'all':n;break
+   case 'detail':detail=items[n].d.id;cover='';window.scrollTo(0,0);break
+   case 'back':detail='';break
+   case 'cover':cover=n;break
+   case 'close':cover='';break
+   case 'paint':{
+    const i=+cover.slice(1),key=cover[0]==='r'?'r'+(rooms()[i].id||'other'):'s'+items[i].d.id
+    prefsStore.setItem(localKey('art',key),n);cover='';break
+   }
+   case 'collapse':if(collapsed.has(+n))collapsed.delete(+n);else collapsed.add(+n);break
    case 'fav':{
     const {d,scene}=items[n],key=(scene?'s:':'d:')+d.id
     if(favorites.has(key))favorites.delete(key);else favorites.add(key)
     save();break
    }
+   case 'unphoto':prefsStore.removeItem(photoKey(n));break
+   case 'lights':{
+    const lamps=rooms()[n].items.filter(d=>d.type?.includes('light')&&online(d)&&power(d))
+    const value=!lamps.some(d=>power(d).state?.value)
+    return controlBatch(lamps.map(d=>[d,power(d),value]))
+   }
+   case 'toggle':{
+    const d=items[n].d,c=d.capabilities[extra]
+    return controlBatch([[d,c,!c.state.value]])
+   }
    case 'go':return run(items[n])
    case 'theme':prefsStore.setItem('theme',document.body.classList.toggle('light')?'light':'dark');break
-   case 'check':return updates(true)
+   case 'check':if(window.HomeWeb)location.reload();else await updates(true);return
    case 'update':await rpc('download');return
    case 'clear':usage={};save();toast('История очищена');break
   }
   render()
  }catch(err){toast(err.message)}
 }
-root.oninput=e=>{if(e.target.matches('[data-level]'))e.target.nextElementSibling.textContent='Яркость · '+e.target.value+'%'}
+root.oninput=e=>{if(e.target.dataset.extra)e.target.previousElementSibling.textContent=e.target.value;if(e.target.matches('[data-level]'))e.target.setAttribute('aria-valuetext',e.target.value+'%')}
 root.onchange=e=>{
- if(e.target.id==='house'){house=e.target.value;prefsStore.setItem(profile+'.house',house);filter='all';render()}
- if(e.target.matches('[data-level]'))run(items[e.target.dataset.level],Number(e.target.value))
+ if(e.target.dataset.setting){prefsStore.setItem(localKey(e.target.dataset.setting),e.target.checked?'on':'off');render();return}
+ if(e.target.dataset.room)return setPhoto(e.target.dataset.room,e.target.files[0])
+ if(e.target.dataset.blur){
+  prefsStore.setItem(photoKey(e.target.dataset.blur)+'.blur',e.target.value)
+  render()
+  return
+ }
+ if(e.target.dataset.color){
+  const d=items[e.target.dataset.color].d
+  return controlBatch([[d,{type:'devices.capabilities.color_setting',state:{instance:'rgb'}},parseInt(e.target.value.slice(1),16)]])
+ }
+ if(e.target.id==='tariff'){prefsStore.setItem(localKey('price'),String(Math.max(0,Number(e.target.value))));return}
+
+ if(e.target.dataset.extra){
+  const [i,k]=e.target.dataset.extra.split(':'),d=items[i].d
+  return controlBatch([[d,d.capabilities[k],Number(e.target.value)]])
+ }
+ if(e.target.id==='house'){cover='';collapsed.clear();house=e.target.value;prefsStore.setItem(profile+'.house',house);filter='all';render()}
+ if(e.target.matches('[data-level]')){
+  const entry=items[e.target.dataset.level],d=entry.d,p=power(d),v=+e.target.value
+  if(p&&!v)return controlBatch([[d,p,false]])
+  run(entry,Math.max(v,brightness(d).parameters?.range?.min||1))
+ }
 }
 document.body.classList.toggle('light',prefsStore.getItem('theme')==='light')
 render()

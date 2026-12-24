@@ -136,11 +136,11 @@ class Home: Form {
                 case "start":data=token.Length>0?"ok":"";break;
                 case "cancel":CancelLogin();break;
                 case "logout":CancelLogin();token="";File.Delete(file);break;
-                case "download":Open(Repo+"releases/latest");break;
+                case "download":Open(Repo+"releases/latest/download/MadeThisHome-Windows.zip");break;
                 default:
                     bool version=path=="version";
                     if(!version&&!Regex.IsMatch(path,@"^(user/info|devices/actions|scenarios/[a-zA-Z0-9_-]+/actions)$"))throw new IOException();
-                    var url=version?"https://raw.githubusercontent.com/SokhoMusic/MadeThisHome/main/Portable/version.txt":"https://api.iot.yandex.net/v1.0/"+path;
+                    var url=version?"https://raw.githubusercontent.com/SokhoMusic/MadeThisHome/main/Updates/windows.txt":"https://api.iot.yandex.net/v1.0/"+path;
                     bool post=path.EndsWith("/actions");
                     using(var msg=new HttpRequestMessage(post?HttpMethod.Post:HttpMethod.Get,url)){
                         if(!version)msg.Headers.Authorization=new System.Net.Http.Headers.AuthenticationHeaderValue("Bearer",token);

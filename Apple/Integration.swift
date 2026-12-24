@@ -40,7 +40,12 @@ extension HomeModel {
 
 enum Releases {
     static let repo = "SokhoMusic/MadeThisHome"
-    static var api: URL? { URL(string: "https://api.github.com/repos/\(repo)/releases/latest") }
+    #if os(macOS)
+    static let channel = "macos"
+    #else
+    static let channel = "ios"
+    #endif
+    static var api: URL? { URL(string: "https://raw.githubusercontent.com/\(repo)/main/Updates/\(channel).json") }
     static var page: URL? { URL(string: "https://github.com/\(repo)/releases/latest") }
     #if os(macOS)
     static let action = "Обновить"

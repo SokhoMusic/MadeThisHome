@@ -134,10 +134,10 @@ public class Main extends Activity {
                     try{
                         if(path.equals("logout")){cancel();save("");send(id,200,"");return;}
                         if(path.equals("start")){send(id,200,token.isEmpty()?"":"ok");return;}
-                        if(path.equals("download")){open(REPO+"releases/latest");send(id,200,"");return;}
+                        if(path.equals("download")){open(REPO+"releases/latest/download/MadeThisHome.apk");send(id,200,"");return;}
                         boolean version=path.equals("version");
                         if(!version&&!path.matches("user/info|devices/actions|scenarios/[a-zA-Z0-9_-]+/actions"))throw new IOException();
-                        URL url=new URL(version?"https://raw.githubusercontent.com/SokhoMusic/MadeThisHome/main/Portable/version.txt":"https://api.iot.yandex.net/v1.0/"+path);
+                        URL url=new URL(version?"https://raw.githubusercontent.com/SokhoMusic/MadeThisHome/main/Updates/android.txt":"https://api.iot.yandex.net/v1.0/"+path);
                         HttpURLConnection c=(HttpURLConnection)url.openConnection();
                         c.setInstanceFollowRedirects(false);c.setConnectTimeout(10000);c.setReadTimeout(15000);
                         if(!version)c.setRequestProperty("Authorization","Bearer "+token);
