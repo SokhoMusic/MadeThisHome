@@ -4,6 +4,7 @@ from pathlib import Path
 from urllib.request import urlopen
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 from cryptography.hazmat.primitives.serialization import Encoding, PublicFormat
+if 'macos' not in Path('Updates/apple.txt').read_text().split(): sys.exit('macOS not selected')
 version = Path('VERSION').read_text().strip()
 assert re.fullmatch(r'\d+\.\d+\.\d+',version)
 key = Ed25519PrivateKey.from_private_bytes(base64.b64decode(Path(sys.argv[1]).read_bytes()))

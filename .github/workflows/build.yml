@@ -48,19 +48,33 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
+          set -euo pipefail
           version=$(cat VERSION)
           if gh release view "v$version" >/dev/null 2>&1; then
             echo "Version already released. Increase VERSION for the next release."
-            exit 0
+            exit 1
           fi
-          (cd Portable/packages && sha256sum -c SHA256SUMS)
-          cp Portable/packages/MadeThisHome.apk Portable/packages/MadeThisHome-Windows.zip Portable/packages/SHA256SUMS dist/
+          python3 tools/apple_release.py
+          (cd dist && sha256sum --check SHA256SUMS)
           gh release create "v$version" dist/* --target "$GITHUB_SHA" --title "Made This Home $version" --notes-file RELEASE.md
-      - name: Publish signed feed when the signing secret is configured
+      - name: Announce only selected Apple builds
         env:
+          GH_TOKEN: ${{ github.token }}
           SPARKLE_PRIVATE_KEY: ${{ secrets.SPARKLE_PRIVATE_KEY }}
         run: |
-          if [ -n "$SPARKLE_PRIVATE_KEY" ]; then
-            python3 -m pip install cryptography
-            bash tools/feed.sh
+          set -euo pipefail
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          if grep -qw ios Updates/apple.txt; then
+            python3 tools/channels.py "$(cat VERSION)" ios
+            git add Updates/ios.json
           fi
+          if grep -qw macos Updates/apple.txt && [ -n "$SPARKLE_PRIVATE_KEY" ]; then
+            python3 -m pip install cryptography
+            printf '%s' "$SPARKLE_PRIVATE_KEY" | python3 tools/sign_feed.py /dev/stdin
+            python3 tools/channels.py "$(cat VERSION)" macos
+            git add appcast.xml Updates/macos.json
+          fi
+          git diff --cached --quiet && exit 0
+          git commit -m "Announce verified Apple packages"
+          git push origin HEAD:main

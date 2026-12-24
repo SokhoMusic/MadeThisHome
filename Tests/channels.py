@@ -3,6 +3,7 @@ from pathlib import Path
 sys.path.insert(0,'tools')
 from channels import write,assets
 from portable_release import prepare
+from apple_release import reuse
 with tempfile.TemporaryDirectory() as tmp:
     folder=Path(tmp)
     notes=Path('Updates/notes.md').read_text()
@@ -19,4 +20,9 @@ with tempfile.TemporaryDirectory() as tmp:
         assert [p.name for p in before if p.read_bytes()!=before[p]]==[k+'.txt']
         (folder/(k+'.txt')).write_bytes(before[folder/(k+'.txt')])
     assert not any(t in (folder/'ios.json').read_text() for t in ['Android','Windows','macOS'])
+    for k in ['ios','macos']:
+        assert set(reuse([k]))=={assets[x] for x in assets if x!=k}|{'SHA256SUMS'}
+        write(folder,k,'19.0.0',notes)
+        assert [p.name for p in before if p.read_bytes()!=before[p]]==[k+'.json']
+        (folder/(k+'.json')).write_bytes(before[folder/(k+'.json')])
     print('Single-platform announcements and unchanged assets OK')
