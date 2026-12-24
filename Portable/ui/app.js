@@ -14,6 +14,50 @@ const paths={
 }
 const icon=k=>'<svg viewBox="0 0 24 24" aria-hidden="true"><path d="'+paths[k]+'"/></svg>'
 const esc=v=>String(v??'').replace(/[&<>"']/g,c=>'&#'+c.charCodeAt(0)+';')
+const prefsStore=(()=>{
+ const memory=new Map()
+ return {
+  getItem(k){try{return window.localStorage.getItem(k)??memory.get(k)}catch{return memory.get(k)}},
+  setItem(k,v){memory.set(k,v);try{window.localStorage.setItem(k,v)}catch{}},
+  removeItem(k){memory.delete(k);try{window.localStorage.removeItem(k)}catch{}}
+ }
+})()
+function normalizeHomes(input){
+ const homes=new Map(),rooms=new Map(),devices=new Map(),scenes=new Map()
+ const list=x=>Array.isArray(x)?x:[]
+ const id=x=>typeof x==='string'?x:x?.id||''
+ const home=x=>x.household_id||id(x.household)||''
+ function ensure(k,name){
+  if(k&&!homes.has(k))homes.set(k,{id:k,name:name||'Дом '+(homes.size+1)})
+ }
+ function add(map,entries,k=''){
+  for(const entry of list(entries)){
+   const key=id(entry);if(!key)continue
+   const old=map.get(key)||{},item=typeof entry==='string'?{}:entry
+   const household_id=home(item)||home(old)||k
+   map.set(key,{...old,...item,id:key,household_id})
+   ensure(household_id,item.household?.name)
+  }
+ }
+ for(const h of list(input.households)){
+  const k=id(h);if(!k)continue
+  ensure(k,h.name);add(rooms,h.rooms,k);add(devices,h.devices,k);add(scenes,h.scenarios,k)
+ }
+ add(rooms,input.rooms);add(devices,input.devices);add(scenes,input.scenarios)
+ for(const r of rooms.values()){
+  add(devices,r.devices,home(r))
+  for(const x of list(r.devices)){
+   const d=devices.get(id(x));if(d&&!d.room)d.room=r.id
+  }
+  if(!home(r))r.household_id=[...devices.values()].find(d=>id(d.room)===r.id&&home(d))?.household_id||''
+ }
+ const rows=m=>[...m.values()].filter(x=>x.name||x.type)
+ for(const d of devices.values()){
+  d.room=id(d.room)||d.room_id||''
+  d.household_id=home(d)||home(rooms.get(d.room)||{})
+ }
+ return {...input,rooms:[...rooms.values()],devices:rows(devices),scenarios:rows(scenes),households:[...homes.values()]}
+}
 let seq=0
 const waiting=new Map()
 function receive(id,status,text){
@@ -24,7 +68,8 @@ function rpc(path,body={}){
  return new Promise((resolve,reject)=>{
   const id=++seq
   waiting.set(id,(status,data)=>status>=200&&status<300?resolve(data):reject(new Error(status===401?'Нужно снова войти через Яндекс ID':status===403?'Нет прав управления домом':'Не удалось выполнить запрос. Проверьте подключение.')))
-  const host=window.Native||window.chrome?.webview
+  const host=window.HomeWeb||window.Native||window.chrome?.webview
+  if(path==='start')setTimeout(()=>receive(id,0,''),6000)
   if(host)host.postMessage(JSON.stringify({id,path,body}));else receive(id,0,'')
  })
 }
@@ -56,7 +101,7 @@ function rooms(){
 }
 function scenes(){return (data.scenarios||[]).filter(s=>!house||!s.household_id||s.household_id===house)}
 function period(){let h=new Date().getHours();return h<6||h>=23?0:h<12?1:h<18?2:3}
-function save(){if(!demo&&profile)localStorage.setItem(profile,JSON.stringify({favorites:[...favorites],usage}))}
+function save(){if(!demo&&profile)prefsStore.setItem(profile,JSON.stringify({favorites:[...favorites],usage}))}
 function record(id){
  const k=period()+':'+id,now=Date.now()
  for(const key of Object.keys(usage))usage[key]=usage[key].filter(t=>now-t<2419200000)
@@ -109,7 +154,7 @@ function render(){
 
  if(notice)html+=panel(esc(notice))
  html+='<div class="hero"><h1>'+tabs[page]+'</h1>'+(page===0?'<p>Устройств · '+dev.length+'　 Включено · '+dev.filter(d=>online(d)&&power(d)?.state?.value).length+'</p>':'')+'</div>'
- if(houses.length>1&&page!==3)html+='<select aria-label="Дом" id="house">'+houses.map(h=>'<option value="'+esc(h.id)+'" '+(house===h.id?'selected':'')+'>'+esc(h.name)+'</option>').join('')+'</select>'
+ if(houses.length&&page!==3)html+='<select aria-label="Дом" id="house">'+houses.map(h=>'<option value="'+esc(h.id)+'" '+(house===h.id?'selected':'')+'>'+esc(h.name)+'</option>').join('')+'</select>'
  if(page===0){
   html+='<div class="switches">'+['Все','Свет','Включены','Без связи'].map((l,i)=>button('filter:'+i,l,l,filter===['all','light','on','off'][i]?'selected':'')).join('')+'</div>'
   if(filter==='all'){
@@ -135,14 +180,18 @@ async function refresh(){
  try{
   const next=JSON.parse(await rpc('user/info'))
   if(epoch!==current)return
-  if(!Array.isArray(next.devices))throw Error('Яндекс не передал данные дома')
-  data=next;notice=''
+  if(!Array.isArray(next.devices)&&!Array.isArray(next.households))throw Error('Яндекс не передал данные дома')
+  data=normalizeHomes(next);notice=''
   if(!profile){
    profile='home.'+(data.uid||data.households?.[0]?.id||'local')
-   let prefs=JSON.parse(localStorage.getItem(profile)||'{}')
+   let prefs=JSON.parse(prefsStore.getItem(profile)||'{}')
    favorites=new Set(prefs.favorites||[]);usage=prefs.usage||{}
   }
-  if(!house)house=data.households?.[0]?.id||''
+  if(!data.households.some(h=>h.id===house)){
+   const saved=prefsStore.getItem(profile+'.house')
+   house=(data.households.find(h=>h.id===saved)||data.households.find(h=>data.devices.some(d=>d.household_id===h.id))||data.households[0])?.id||''
+   filter='all'
+  }
  }catch(e){if(epoch===current)notice=e.message}
  finally{if(epoch===current){busy=false;render()}}
 }
@@ -194,7 +243,7 @@ root.onclick=async e=>{
    }
    case 'logout':
     epoch++;if(!demo)await rpc('logout')
-    if(profile)localStorage.removeItem(profile)
+    if(profile){prefsStore.removeItem(profile);prefsStore.removeItem(profile+'.house')}
     page=0;demo=logged=busy=false;favorites=new Set();usage={};data={};profile=house=notice='';filter='all';break
    case 'refresh':if(demo)toast('Демонстрационные данные');else refresh();return
    case 'tab':page=Number(n);window.scrollTo(0,0);break
@@ -205,7 +254,7 @@ root.onclick=async e=>{
     save();break
    }
    case 'go':return run(items[n])
-   case 'theme':localStorage.setItem('theme',document.body.classList.toggle('light')?'light':'dark');break
+   case 'theme':prefsStore.setItem('theme',document.body.classList.toggle('light')?'light':'dark');break
    case 'check':return updates(true)
    case 'update':await rpc('download');return
    case 'clear':usage={};save();toast('История очищена');break
@@ -215,10 +264,11 @@ root.onclick=async e=>{
 }
 root.oninput=e=>{if(e.target.matches('[data-level]'))e.target.nextElementSibling.textContent='Яркость · '+e.target.value+'%'}
 root.onchange=e=>{
- if(e.target.id==='house'){house=e.target.value;filter='all';render()}
+ if(e.target.id==='house'){house=e.target.value;prefsStore.setItem(profile+'.house',house);filter='all';render()}
  if(e.target.matches('[data-level]'))run(items[e.target.dataset.level],Number(e.target.value))
 }
-document.body.classList.toggle('light',localStorage.getItem('theme')==='light')
-rpc('start').then(v=>{logged=v==='ok';if(logged)refresh();render();updates()}).catch(()=>render())
+document.body.classList.toggle('light',prefsStore.getItem('theme')==='light')
+render()
+rpc('start').then(v=>{if(!demo&&!loginPending){logged=v==='ok';if(logged)refresh();render()}updates()}).catch(()=>render())
 setInterval(()=>{if(!document.hidden&&!document.querySelector('input:focus,select:focus')&&page!==3)refresh()},30000)
 document.addEventListener('visibilitychange',()=>{if(!document.hidden)refresh()})

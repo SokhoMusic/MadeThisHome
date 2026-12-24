@@ -2,7 +2,7 @@ name: Made This Home
 on:
   push:
     branches: [main, integration]
-    paths: ['VERSION', 'Desktop/**', 'Sources/**', 'Apple/**', 'Media/**', 'tools/**', '.github/workflows/build.yml']
+    paths: ['VERSION']
   workflow_dispatch:
 permissions:
   contents: read
@@ -18,6 +18,8 @@ jobs:
           echo "85a9fc411a8d0c1679093b9cd56f6cc4d6b360758eb8a0819cc730e10730f63b  $RUNNER_TEMP/xcodegen.zip" | shasum -a 256 -c -
           unzip -q "$RUNNER_TEMP/xcodegen.zip" -d "$RUNNER_TEMP"
           echo "$RUNNER_TEMP/xcodegen/bin" >> "$GITHUB_PATH"
+      - name: Check household membership
+        run: cat Apple/Homes.swift Tests/homes.swift > "$RUNNER_TEMP/homes.swift" && swift "$RUNNER_TEMP/homes.swift"
       - name: Check energy and comfort calculations
         run: cat Apple/Metrics.swift tools/metrics_test.swift > "$RUNNER_TEMP/metrics.swift" && swift "$RUNNER_TEMP/metrics.swift"
       - run: bash tools/build.sh

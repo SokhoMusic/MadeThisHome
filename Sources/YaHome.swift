@@ -785,6 +785,7 @@ struct Household: Identifiable {
 }
 
 struct Scen: Identifiable {
+    var household: String = ""
     var id: String
     var name: String
 }
@@ -1244,7 +1245,10 @@ final class HomeModel: ObservableObject {
         }
     }
     @Published var rooms: [Room] = []
-    @Published var scenarios: [Scen] = []
+    @Published private var allScenes: [Scen] = []
+    var scenarios:[Scen] {
+        allScenes.filter { $0.household.isEmpty || $0.household == hh }
+    }
     @Published var loading = false
     @Published var error: String?
     @Published var toast: String?
@@ -1885,6 +1889,7 @@ final class HomeModel: ObservableObject {
     func pickHousehold(_ id: String) {
         hh = id
         filter = nil
+        refreshShortcuts()
         ud.set(id, forKey: "hh")
         notifyStatus()
     }
@@ -1956,7 +1961,9 @@ final class HomeModel: ObservableObject {
         token = nil
         rooms = []
         climateDetails.removeAll()
-        scenarios = []
+        allScenes = []
+        households = []
+        hh = ""
         error = nil
         showSettings = false
         tab = 0
@@ -2117,7 +2124,8 @@ final class HomeModel: ObservableObject {
         }
     }
 
-    func parse(_ j: [String: Any]) {
+    func parse(_ response: [String: Any]) {
+        let j = HomeDirectory.normalize(response)
         let now = Date()
         pending = pending.filter { $0.value.0 > now }
         var byRoom: [String: [Dev]] = [:]
@@ -2168,14 +2176,17 @@ final class HomeModel: ObservableObject {
             if let id = h["id"] as? String { hhs.append(Household(id: id, name: h["name"] as? String ?? "Дом")) }
         }
         households = hhs
-        if !hhs.contains(where: { $0.id == hh }) { hh = hhs.first?.id ?? "" }
+        if !hhs.contains(where: { $0.id == hh }) {
+            hh = hhs.first(where: { h in out.contains { $0.hh == h.id } })?.id ?? hhs.first?.id ?? ""
+            filter = nil
+        }
         rooms = out
         if tab == 3 { queryMissingClimate() }
         var sc: [Scen] = []
         for s in j["scenarios"] as? [[String: Any]] ?? [] {
-            if let id = s["id"] as? String, let n = s["name"] as? String { sc.append(Scen(id: id, name: n)) }
+            if let id = s["id"] as? String, let n = s["name"] as? String { sc.append(Scen(household:s["household_id"] as? String ?? "", id: id, name: n)) }
         }
-        scenarios = sc.sorted { byName($0.name, $1.name) }
+        allScenes = sc.sorted { byName($0.name, $1.name) }
         sample(observed)
         detectDone()
         record()

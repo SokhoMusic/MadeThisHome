@@ -52,9 +52,16 @@ class Home: Form {
                 web.Settings.AreDefaultContextMenusEnabled=false;
                 web.Settings.IsStatusBarEnabled=false;
                 web.NewWindowRequested+=(o,a)=>a.Handled=true;
-                web.NavigationStarting+=(o,a)=>a.Cancel=a.Uri!="about:blank"&&!a.Uri.StartsWith("data:text/html");
+                const string appUrl="https://local.madethis.invalid/";
+                web.AddWebResourceRequestedFilter("*",CoreWebView2WebResourceContext.All);
+                web.WebResourceRequested+=(o,a)=>{
+                    bool local=a.Request.Uri==appUrl;
+                    var bytes=Encoding.UTF8.GetBytes(local?Asset("app.html"):"");
+                    a.Response=env.CreateWebResourceResponse(new MemoryStream(bytes),local?200:404,local?"OK":"Not Found","Content-Type: text/html; charset=utf-8\r\nCache-Control: no-store");
+                };
+                web.NavigationStarting+=(o,a)=>a.Cancel=a.Uri!=appUrl;
                 web.WebMessageReceived+=Message;
-                web.NavigateToString(Asset("app.html"));
+                web.Navigate(appUrl);
             }catch(Exception ex){
                 MessageBox.Show("Проверьте установку Microsoft Edge WebView2 Runtime.\n"+ex.Message,Text);Close();
             }
@@ -118,6 +125,7 @@ class Home: Form {
         return null;
     }
     async void Message(object sender,CoreWebView2WebMessageReceivedEventArgs args){
+        if(args.Source!="https://local.madethis.invalid/")return;
         int id=0,code=200;string data="";
         try{
             var req=json.Deserialize<Dictionary<string,object>>(args.TryGetWebMessageAsString());
